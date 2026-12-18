@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
+import shutil
+import sqlite3
 import threading
-from collections import defaultdict
+import time
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
@@ -20,6 +24,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
+from sonicaudit import __version__, duplicates, library
 from sonicaudit.forensics import LOSSLESS_FORMATS, analyze_audio_forensics, verify_flac_integrity
 from sonicaudit.magic import (
 	AUDIO_EXTENSIONS,
@@ -87,10 +92,10 @@ class Finding:
 	source_stamp: SourceStamp | None = field(default=None, repr=False)
 
 	def to_dict(self) -> dict[str, Any]:
-		data = asdict(self)
-		data.pop("source_stamp")
-		data["severity"] = self.severity.value
-		return data
+		return {
+			"code": self.code, "severity": self.severity.value, "path": self.path,
+			"message": self.message, "fix_hint": self.fix_hint, "fix_action": self.fix_action,
+		}
 
 
 @dataclass
@@ -103,6 +108,8 @@ class AuditOptions:
 	spectral: bool = False
 	verify_md5: bool = False
 	workers: int = 0
+	duplicates: str = "off"
+	refresh: bool = False
 
 
 @dataclass
@@ -111,6 +118,23 @@ class AuditReport:
 	audio_files_scanned: int = 0
 	cue_files_scanned: int = 0
 	findings: list[Finding] = field(default_factory=list)
+	duplicates: list[dict] = field(default_factory=list)
+	duplicate_mode: str = "off"
+	duplicate_bytes: int = 0
+	reused: int = 0
+	added: int = 0
+	changed: int = 0
+	removed: int = 0
+	pcm_skipped: int = 0
+	storage_error: str = ""
+
+	def stats(self) -> dict:
+		return {
+			"reused": self.reused, "added": self.added, "changed": self.changed,
+			"removed": self.removed, "pcm_skipped": self.pcm_skipped,
+			"duplicate_mode": self.duplicate_mode, "duplicate_bytes": self.duplicate_bytes,
+			"groups": len(self.duplicates), "storage_error": self.storage_error,
+		}
 
 	@property
 	def error_count(self) -> int:
@@ -124,9 +148,11 @@ class AuditReport:
 	def info_count(self) -> int:
 		return sum(1 for f in self.findings if f.severity is Severity.INFO)
 
-	def to_dict(self) -> dict[str, Any]:
+	def to_dict(self, *, include_findings: bool = True) -> dict[str, Any]:
 		return {
 			"root": self.root,
+			"stats": self.stats(),
+			"duplicates": self.duplicates,
 			"audio_files_scanned": self.audio_files_scanned,
 			"cue_files_scanned": self.cue_files_scanned,
 			"summary": {
@@ -135,7 +161,7 @@ class AuditReport:
 				"info": self.info_count,
 				"total": len(self.findings),
 			},
-			"findings": [f.to_dict() for f in self.findings],
+			"findings": [f.to_dict() for f in self.findings] if include_findings else [],
 		}
 
 
@@ -482,6 +508,7 @@ def _audit_audio_file(
 	has_folder_art: bool,
 	opts: AuditOptions,
 	max_art_bytes: int,
+	track: dict | None = None,
 ) -> tuple[list[Finding], tuple[Path, str, str] | None]:
 	"""Audit a single audio file; returns (findings, optional (dirpath, album_key, artist))."""
 	findings: list[Finding] = []
@@ -612,6 +639,15 @@ def _audit_audio_file(
 		)
 
 	tags = _extract_tags(audio)
+	if track is not None:
+		track.update(
+			format=detected or ext.upper(), duration=round(length, 4),
+			title=tags["title"], artist=tags["artist"], album=tags["album"],
+			rate=int(getattr(info, "sample_rate", 0) or 0),
+			channels=int(getattr(info, "channels", 0) or 0),
+			bits=int(getattr(info, "bits_per_sample", 0) or 0),
+			bitrate=int(getattr(info, "bitrate", 0) or 0),
+		)
 	missing = [k for k in ("title", "artist", "album") if not tags[k]]
 	if missing:
 		findings.append(
@@ -694,17 +730,81 @@ def _audit_audio_file(
 	return findings, album_entry
 
 
+@dataclass
+class _TrackResult:
+	path: str
+	findings: list[Finding] = field(default_factory=list)
+	album: tuple[Path, str, str] | None = None
+	track: dict = field(default_factory=dict)
+	stamp: str = ""
+	profile: str = ""
+	reused: bool = False
+
+	def cache_row(self) -> tuple[str, str, str]:
+		# Keep the identity for change statistics, but never replay repair instructions.
+		retry = self.track.get("retry") or any(
+			f.fix_action or f.code in {"E002", "I004", "I005", "I007"} for f in self.findings
+		)
+		if retry or not self.stamp:
+			return self.stamp, "", ""
+		data = [
+			[f.to_dict() for f in self.findings],
+			self.album[1:] if self.album else None, self.track,
+		]
+		return self.stamp, self.profile, json.dumps(data)
+
+	def reuse(self, entry: tuple[str, str, str] | None) -> bool:
+		if not entry or entry[:2] != (self.stamp, self.profile):
+			return False
+		try:
+			raw, album, track = json.loads(entry[2])
+			if track and track["path"] != self.path:
+				return False
+			findings = [
+				Finding(
+					item["code"], Severity(item["severity"]), self.path,
+					item["message"], item["fix_hint"],
+				) for item in raw
+			]
+			if album:
+				key, artist = album
+				self.album = (Path(self.path).parent, key, artist)
+		except (KeyError, TypeError, ValueError):
+			return False
+		self.findings, self.track, self.reused = findings, track, True
+		return True
+
+
 def audit_directory(
 	root: str | Path,
 	options: AuditOptions | None = None,
 	*,
 	progress_callback: Callable[[int, int], None] | None = None,
 	cancel_event: threading.Event | None = None,
+	database: Path | None = None,
 ) -> AuditReport:
 	"""Recursively audit a music library directory and return a structured AuditReport."""
 	opts = options or AuditOptions()
 	root_path = Path(root).resolve()
-	report = AuditReport(root=str(root_path))
+	if opts.duplicates not in {"off", "exact", "audio"}:
+		raise ValueError("Unknown duplicate mode")
+	report = AuditReport(root=str(root_path), duplicate_mode=opts.duplicates)
+	started = time.monotonic()
+	previous, updates, tracks = {}, {}, []
+	ffmpeg = shutil.which("ffmpeg")
+	profile = json.dumps([
+		__version__, mutagen.version_string, opts.check_artwork, opts.max_art_kb,
+		opts.check_replaygain, opts.spectral, opts.verify_md5, opts.duplicates,
+		ffmpeg, shutil.which("flac"),
+	])
+	if cancel_event is not None and cancel_event.is_set():
+		return report
+	if database is not None:
+		try:
+			previous = library.load(database, report.root)
+		except (OSError, sqlite3.Error) as exc:
+			report.storage_error = str(exc)
+			database = None
 
 	all_findings: list[Finding] = []
 	album_artists_by_album: dict[tuple[Path, str], set[str]] = defaultdict(set)
@@ -719,7 +819,8 @@ def audit_directory(
 
 	if cancelled():
 		return report
-	for dirpath_str, dirnames, filenames in os.walk(root_path):
+	walk_errors = []
+	for dirpath_str, dirnames, filenames in os.walk(root_path, onerror=walk_errors.append):
 		if cancelled():
 			return report
 		dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
@@ -748,15 +849,41 @@ def audit_directory(
 		all_findings.extend(_audit_cue_file(cue_path, dir_filenames))
 		report.cue_files_scanned += 1
 
+	# Singletons cannot have byte-identical partners. Re-evaluate when a same-size file arrives.
+	sizes = Counter()
+	if opts.duplicates == "exact":
+		for file, _, _ in audio_tasks:
+			if cancelled():
+				return report
+			try:
+				sizes[file.stat().st_size] += 1
+			except OSError:
+				continue
+	present = {str(task[0]) for task in audio_tasks}
+	removed = set(previous) - present if not walk_errors else set()
+	del present
+	report.removed = len(removed)
 	total_audio = len(audio_tasks)
 	effective_workers = opts.workers if opts.workers > 0 else min(8, os.cpu_count() or 4)
 	done = 0
 
-	def _record(
-		file_findings: list[Finding], album_entry: tuple[Path, str, str] | None
-	) -> None:
+	def _record(result: _TrackResult) -> None:
 		nonlocal done
-		all_findings.extend(file_findings)
+		if result.track:
+			tracks.append(result.track)
+			if opts.duplicates == "audio" and not result.track.get("pcm"):
+				report.pcm_skipped += 1
+		if result.reused:
+			report.reused += 1
+		elif database is not None:
+			if result.path not in previous:
+				report.added += 1
+			elif previous[result.path][0] != result.stamp:
+				report.changed += 1
+			updates[result.path] = result.cache_row()
+		previous.pop(result.path, None)
+		all_findings.extend(result.findings)
+		album_entry = result.album
 		if album_entry is not None:
 			adir, akey, aa = album_entry
 			track_count_by_album[(adir, akey)] += 1
@@ -776,23 +903,79 @@ def audit_directory(
 			)
 		]
 
-	def audit_one(task: tuple[Path, Path, bool]):
-		if cancelled():
-			return [], None
-		try:
-			return _audit_audio_file(*task, opts, max_art_bytes)
-		except Exception as exc:
-			return _unexpected_error_finding(task[0], exc), None
-
-	if effective_workers <= 1 or total_audio <= 1:
+	def misses():
+		# Re-stat after discovery to catch edits during the size pass. Cache hits
+		# need no executor round trip or file reads.
 		for task in audio_tasks:
 			if cancelled():
-				break
-			_record(*audit_one(task))
+				return
+			file, _, has_art = task
+			path = str(file)
+			result = _TrackResult(path)
+			try:
+				stat = file.stat()
+			except OSError as exc:
+				_record(_TrackResult(path, _unexpected_error_finding(file, exc)))
+				continue
+			stamp = SourceStamp.capture(stat)
+			candidate = opts.duplicates == "audio" or sizes[stat.st_size] > 1
+			result.profile = profile + str(has_art and opts.check_artwork) + str(candidate)
+			result.stamp = (
+				f"{stamp.device}:{stamp.inode}:{stamp.size}:{stamp.mtime}:{stamp.ctime}:"
+				f"{stat.st_nlink}"
+			)
+			if not opts.refresh and result.reuse(previous.get(path)):
+				_record(result)
+			else:
+				yield task, stat, stamp, candidate, result
+
+	def audit_one(work) -> _TrackResult:
+		task, stat, stamp, candidate, result = work
+		file = task[0]
+		path = result.path
+		if cancelled():
+			return result
+		try:
+			track = {}
+			findings, album = _audit_audio_file(
+				*task, opts, max_art_bytes, track if opts.duplicates != "off" else None
+			)
+			if candidate and stat.st_size and not file.is_symlink() and file.is_file():
+				if not track:
+					track.update(
+						title="", artist="", album="", duration=0, bits=0, rate=0,
+						channels=0, bitrate=0, format=file.suffix[1:].upper(),
+					)
+				track.update(
+					path=path, size=stat.st_size, links=stat.st_nlink,
+					identity=f"{stat.st_dev}:{stat.st_ino}" if stat.st_ino else path,
+					sha256=duplicates.digest(file, cancelled),
+					issues=[f.code for f in findings if f.severity != Severity.INFO],
+				)
+				if opts.duplicates == "audio":
+					try:
+						track["pcm"] = duplicates.pcm_digest(file, track, ffmpeg, cancelled)
+					except OSError:
+						track["pcm"] = None
+					if ffmpeg and not track["pcm"]:
+						track["retry"] = True
+			else:
+				track = {}
+			if stamp != SourceStamp.capture(file.stat()):
+				msg = "File changed during scan. Re-scan."
+				return _TrackResult(path, [Finding("I007", Severity.INFO, path, msg)])
+			result.findings, result.album, result.track = findings, album, track
+			return result
+		except Exception as exc:
+			return _TrackResult(path, _unexpected_error_finding(file, exc))
+
+	if effective_workers <= 1 or total_audio <= 1:
+		for task in misses():
+			_record(audit_one(task))
 	elif not cancelled():
 		pool = ThreadPoolExecutor(max_workers=effective_workers)
 		pending = set()
-		tasks = iter(audio_tasks)
+		tasks = misses()
 		try:
 			while not cancelled():
 				while len(pending) < 2 * effective_workers and not cancelled():
@@ -806,7 +989,7 @@ def audit_directory(
 				for future in ready:
 					if cancelled():
 						break
-					_record(*future.result())
+					_record(future.result())
 		finally:
 			pool.shutdown(wait=False, cancel_futures=True)
 
@@ -834,4 +1017,28 @@ def audit_directory(
 	min_rank = SEVERITY_ORDER[opts.min_severity]
 	report.findings = [f for f in all_findings if SEVERITY_ORDER[f.severity] <= min_rank]
 	report.findings.sort(key=lambda f: (SEVERITY_ORDER[f.severity], f.path, f.code))
+	if not cancelled():
+		report.duplicates, report.duplicate_bytes = duplicates.compare(
+			tracks, possible=opts.duplicates == "audio"
+		)
+	if walk_errors:
+		report.storage_error = str(walk_errors[0])
+	if database is not None and not cancelled() and not walk_errors:
+		previous.clear()
+		tracks.clear()
+		audio_tasks.clear()
+		all_findings.clear()
+		data = report.to_dict(include_findings=False)
+		data["options"] = asdict(opts)
+		summary = {
+			**report.stats(), **data["summary"], "audio": done, "cue": report.cue_files_scanned,
+			"elapsed_sec": round(time.monotonic() - started, 2),
+		}
+		try:
+			library.save(
+				database, report.root, updates, removed, summary, data,
+				findings=report.findings, cancelled=cancelled,
+			)
+		except (OSError, sqlite3.Error) as exc:
+			report.storage_error = str(exc)
 	return report

@@ -275,3 +275,25 @@ def test_server_security_validation_and_cancelled_job_fix_guard(tmp_path: Path) 
 	finally:
 		srv.shutdown()
 		srv.server_close()
+
+
+def test_archive_and_quarantine_api_guards(tmp_path: Path) -> None:
+	with create_server(port=0) as srv:
+		base = f"http://127.0.0.1:{srv.server_address[1]}/api"
+		token = srv.csrf_token
+		threading.Thread(target=srv.serve_forever, daemon=True).start()
+		try:
+			for path in ("history", "quarantine"):
+				assert _http_json(f"{base}/{path}")[0] == 403
+				assert _http_json(f"{base}/{path}", token=token) == (200, [])
+			assert _http_json(f"{base}/history/unknown", token=token)[0] == 404
+			url = f"{base}/quarantine"
+			body = {"job_id": "unknown", "group": 0, "item": 0}
+			assert _http_json(url, method="POST", token=token, payload=body)[0] == 400
+			body["confirm"] = True
+			assert _http_json(url, method="POST", payload=body)[0] == 403
+			assert _http_json(url, method="POST", token=token, payload=body)[0] == 409
+			bad = {"directory": str(tmp_path), "duplicates": "invalid"}
+			assert _http_json(f"{base}/scans", method="POST", token=token, payload=bad)[0] == 400
+		finally:
+			srv.shutdown()

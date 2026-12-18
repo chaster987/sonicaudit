@@ -8,6 +8,11 @@
   const I18N = {
     zh: {
       tab_audit: "曲库体检",
+      compare: "重复音乐", history: "扫描历史", all_matches: "全部类型",
+      match_off: "不查重", match_exact: "文件相同", match_audio: "深度查重",
+      pcm: "音频相同", possible: "疑似版本", latest: "当前扫描", reload: "刷新",
+      history_hint: "本机保留最近 30 次完整扫描。点选记录可回看当时的结果。",
+      refresh: "忽略缓存，重新检查",
       tab_inspect: "单曲分析",
       btn_browse: "浏览目录",
       btn_scan: "开始体检",
@@ -40,8 +45,8 @@
       col_msg: "详情与建议",
       col_act: "操作",
       btn_more: "加载更多",
-      welcome_title: "给音乐库做一次体检",
-      welcome_desc: "本地检查格式、标签、封面和 CUE。扫描不会改动文件。",
+      welcome_title: "曲库体检",
+      welcome_desc: "检查音频文件和重复曲目。未变动的文件会复用检查结果。",
       btn_pick_file: "选择音频",
       btn_inspect: "分析单曲",
       inspect_loading: "正在解码采样片段并计算 FFT 频谱…",
@@ -65,6 +70,11 @@
     },
     en: {
       tab_audit: "Library Audit",
+      compare: "Duplicates", history: "History", all_matches: "All matches",
+      match_off: "Off", match_exact: "Exact files", match_audio: "Deep scan",
+      pcm: "Same audio", possible: "Possible versions", latest: "Current scan", reload: "Reload",
+      history_hint: "The last 30 completed scans are stored locally. Select one to review it.",
+      refresh: "Ignore cache and recheck",
       tab_inspect: "Track inspector",
       btn_browse: "Browse",
       btn_scan: "Start Audit",
@@ -97,8 +107,8 @@
       col_msg: "Message & Hint",
       col_act: "Action",
       btn_more: "Load More",
-      welcome_title: "Check your music library",
-      welcome_desc: "Choose a folder to check formats, tags, artwork and CUE sheets. Scans run locally and leave files unchanged.",
+      welcome_title: "Library audit",
+      welcome_desc: "Compare tracks and check your files locally. Unchanged files reuse previous results.",
       btn_pick_file: "Choose File",
       btn_inspect: "Inspect",
       inspect_loading: "Decoding PCM slices and computing FFT spectrum…",
@@ -123,6 +133,7 @@
   };
 
   const findingTitles = {
+    I007: "文件在扫描时发生变化，请重新扫描",
     E001: "文件为空", E002: "无法读取音频", E003: "FLAC 解码或校验失败",
     E004: "可能是加密文件或其他格式", E301: "CUE 引用的文件不存在",
     W001: "扩展名与音频格式不符", W002: "音频时长为零", W003: "WAV 元数据格式异常",
@@ -154,13 +165,31 @@
   }
 
   let capabilities;
+  const collection = createLibraryView({
+    $, t, api, switchTab, formatBytes, formatDuration, language: () => lang, findingTitles,
+    inspect(path) {
+      $("file-input").value = path;
+      switchTab("inspect");
+      inspectSingleFile();
+    }
+  });
   function updateTools() {
     const zh = lang === "zh";
     const light = $("server-light");
     light.textContent = capabilities ? (zh ? "本机已连接" : "Local server") : (zh ? "未连接" : "Offline");
     light.classList.toggle("online", !!capabilities);
+    const mode = $("match-mode").value;
+    $("match-help").textContent = {
+      off: zh ? "只做常规体检。" : "Run the standard audit only.",
+      exact: zh ? "用 SHA-256 比对完整文件，不会自动删除。" : "Compare entire files by SHA-256. No automatic deletion.",
+      audio: zh ? "另比对音频内容、标签与时长。首次扫描较慢。" : "Also compare decoded audio, tags and length. Slower on the first scan.",
+    }[mode];
     if (!capabilities) return;
     const notes = [];
+    if (mode === "audio" && !capabilities.ffmpeg) {
+      notes.push(zh ? "未找到 FFmpeg，仅对 PCM WAV 比对音频内容。文件与标签查重仍可用。" :
+        "Without FFmpeg, only PCM WAV supports sample comparison. File and tag matching still work.");
+    }
     if (!capabilities.ffmpeg && $("opt-spectral").checked) {
       notes.push(zh ? "当前仅能分析 PCM WAV。分析 FLAC 等格式的频谱需要 FFmpeg。" :
         "Only PCM WAV analysis is available. Install FFmpeg for FLAC and other formats.");
@@ -192,6 +221,7 @@
       if (currentJob.findings) renderTable();
     }
     if (lastInspectData) renderInspectResult(lastInspectData);
+    collection.translate();
   }
 
   async function api(path, opts = {}) {
@@ -211,6 +241,9 @@
   function switchTab(name) {
     document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${name}`));
+    window.scrollTo(0, 0);
+    if (name === "history") collection.history();
+    if (name === "compare") collection.render();
     if (name === "inspect" && currentSpectrum) {
       requestAnimationFrame(() => drawSpectrumCanvas(currentSpectrum, null));
     }
@@ -272,6 +305,8 @@
         method: "POST",
         body: JSON.stringify({
           directory: dir,
+          duplicates: $("match-mode").value,
+          refresh: $("opt-refresh").checked,
           spectral: $("opt-spectral").checked,
           verify_md5: $("opt-md5").checked,
           check_replaygain: $("opt-rg").checked,
@@ -353,6 +388,7 @@
 
   function renderAuditDashboard(job) {
     $("audit-results").classList.remove("hidden");
+    collection.scanned(job);
     const partial = job.status === "cancelled";
     const empty = !job.audio_files_scanned && !job.cue_files_scanned;
     $("result-note").textContent = [partial ? t("cancelled") : empty ? t("no_files") : "", job.directory].filter(Boolean).join(" · ");
@@ -651,6 +687,7 @@
   }
 
   function formatBytes(n) {
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
     if (n < 1024) return `${n} B`;
     if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
     return `${(n / 1048576).toFixed(2)} MB`;
@@ -1059,6 +1096,7 @@
     if (currentSpectrum) drawSpectrumCanvas(currentSpectrum, null);
   });
 
+  $("match-mode").addEventListener("change", updateTools);
   $("opt-spectral").addEventListener("change", updateTools);
   $("opt-md5").addEventListener("change", updateTools);
   applyI18n();

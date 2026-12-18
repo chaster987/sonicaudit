@@ -50,6 +50,18 @@ def render_terminal(
 		+ _c(f"{report.info_count} info", "cyan", color=color)
 	)
 
+	if report.storage_error:
+		lines.append(f"Index unavailable: {report.storage_error}")
+	lines.append(f"Reused {report.reused} cached checks")
+	if report.duplicate_mode != "off":
+		lines.append(
+			f"Duplicate groups: {len(report.duplicates)} | "
+			f"Exact copy savings: {report.duplicate_bytes} bytes | PCM skipped: {report.pcm_skipped}"
+		)
+		for group in report.duplicates:
+			lines.append(f"[{group['kind']}]")
+			lines.extend(f"  {t['path']}" for t in group["tracks"])
+
 	if not report.findings:
 		lines.append(_c("All checks passed — library looks healthy!", "green", color=color))
 	else:
@@ -104,6 +116,22 @@ def render_html_report(report: AuditReport) -> str:
 	"""Render a self-contained offline interactive HTML report (zero external CDN calls)."""
 	root = Path(report.root)
 
+	comparisons = []
+	if report.duplicate_mode != "off":
+		comparisons.append(
+			f"<h2>Duplicate groups ({len(report.duplicates)})</h2>"
+			f"<p>Exact copy savings: {report.duplicate_bytes} bytes · "
+			f"PCM skipped: {report.pcm_skipped}</p>"
+		)
+		for group in report.duplicates:
+			rows = "".join(
+				f"<li>{html.escape(t['path'])} · {html.escape(t['format'])} · "
+				f"{t['rate']} Hz · {t['size']} bytes</li>" for t in group["tracks"]
+			)
+			comparisons.append(
+				f"<details><summary>{group['kind']} ({len(group['tracks'])})</summary>"
+				f"<ul>{rows}</ul></details>"
+			)
 	rows_html: list[str] = []
 	code_counts: Counter[str] = Counter()
 	for f in report.findings:
@@ -194,6 +222,7 @@ th {{ font-size: 12px; color: var(--muted); text-transform: uppercase; }}
     <div class="card"><div class="n" style="color:var(--warn)">{report.warning_count}</div><div class="l">Warnings</div></div>
     <div class="card"><div class="n" style="color:var(--info)">{report.info_count}</div><div class="l">Info</div></div>
   </div>
+  {"".join(comparisons)}
   <div class="toolbar">
     <button class="pill sev-pill active" data-filter="all">All ({len(report.findings)})</button>
     <button class="pill sev-pill" data-filter="error">Errors ({report.error_count})</button>

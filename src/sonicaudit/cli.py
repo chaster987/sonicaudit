@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import json
+import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from sonicaudit import __version__
+from sonicaudit import __version__, library
 from sonicaudit.checks import AuditOptions, Severity, audit_directory
 from sonicaudit.fixer import apply_fixes
 from sonicaudit.forensics import has_ffmpeg, has_flac_cli
@@ -29,6 +31,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 	scan = sub.add_parser("scan", help="Audit a music library directory")
 	scan.add_argument("directory", help="Path to the music library folder")
+	scan.add_argument(
+		"--duplicates", choices=["off", "exact", "audio"], default="off",
+		help="Compare file hashes, or also decode PCM and compare tags",
+	)
+	scan.add_argument("--refresh", action="store_true", help="Ignore cached results and rebuild")
+	scan.add_argument("--no-cache", action="store_true", help="Disable the index and history")
+	sub.add_parser("history", help="List the last 30 completed scans as JSON")
 	scan.add_argument("--html", metavar="FILE", help="Write an offline interactive HTML report")
 	scan.add_argument("--json", metavar="FILE", help="Write a JSON report")
 	scan.add_argument(
@@ -98,6 +107,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 		return 2
 
 	options = AuditOptions(
+		duplicates=args.duplicates,
+		refresh=args.refresh,
 		max_art_kb=max(1, args.max_art_kb),
 		min_severity=Severity(args.min_severity),
 		check_replaygain=not args.no_replaygain,
@@ -131,7 +142,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
 		progress_cb = _on_progress
 
-	report = audit_directory(target, options, progress_callback=progress_cb)
+	report = audit_directory(
+		target, options, progress_callback=progress_cb,
+		database=None if args.no_cache else library.database_path(),
+	)
 	if show_progress and report.audio_files_scanned > 0:
 		print("\r" + " " * 40 + "\r", end="", file=sys.stderr, flush=True)
 
@@ -186,6 +200,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 			reconfigure(errors="replace")
 	parser = build_parser()
 	args = parser.parse_args(argv)
+	if args.command == "history":
+		try:
+			history = library.history(library.database_path())
+			print(json.dumps(history, ensure_ascii=False, indent=2))
+			return 0
+		except (OSError, sqlite3.Error) as exc:
+			print(str(exc), file=sys.stderr)
+			return 2
 	if args.command == "scan":
 		return _cmd_scan(args)
 	if args.command == "identify":

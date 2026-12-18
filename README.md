@@ -19,6 +19,30 @@
 3. Select a folder and choose **Start Audit**. Review the findings before applying any fixes. Close the console to exit.
 4. For compressed lossless spectrum analysis, install FFmpeg separately. Full FLAC verification uses flac or FFmpeg. Add the tools to PATH and restart SonicAudit.
 
+## v0.4.0 · Duplicates and history
+
+Choose a mode in Library Audit, then open Duplicates to compare tracks. Search by title, artist or path. Gold rows highlight differences.
+
+![Compare matching recordings](docs/compare.png)
+
+- **Exact files** (UI default) compares SHA-256 for nonempty files of equal size. Symlinks and additional hard links do not count as independent copies.
+- **Deep scan** also compares decoded PCM, sample rate and channel count. Cross-format matching needs FFmpeg. Without it, matching is limited to integer PCM WAV with the same bit depth.
+- **Possible versions** have matching normalized artist and title tags and durations within two seconds. Different performances and masters may match.
+
+Groups can overlap. Only exact copies count toward estimated savings. Scanning never moves music. Check playlist and CUE references before confirming quarantine. SonicAudit rechecks the selected file and another copy, then moves the selected file into a sibling `.sonicaudit-quarantine` directory. This requires hard link support and does not reclaim space. Restore from History. Existing destinations are never overwritten. After an interrupted move, leave the quarantine folder intact and retry Restore in History. SonicAudit checks file identity and SHA-256 before reconciling the two paths.
+
+The CLI and UI share SQLite metadata, paths, hashes and the last 30 completed snapshots. Quarantine records are retained separately. Restore files before removing the database or relocating your library. The default database is `SonicAudit/library.sqlite3` under LocalAppData on Windows, Application Support on macOS or XDG_DATA_HOME on Linux. Override its full path with `SONICAUDIT_DB`. File identity, size, timestamps, settings and folder artwork determine cache reuse. CUE sheets and repair candidates are rechecked.
+
+```bash
+sonicaudit scan /path/to/Music --duplicates exact
+sonicaudit scan /path/to/Music --duplicates audio --json report.json --html report.html
+sonicaudit scan /path/to/Music --refresh
+sonicaudit scan /path/to/Music --no-cache
+sonicaudit history
+```
+
+CLI matching defaults to off. Use `--refresh` for a fresh check or `--no-cache` to bypass the index and history.
+
 ## Why sonicaudit?
 
 Unlike tag editors (`beets`, `Picard`) or single-file GUI spectrogram viewers (`Spek`, closed-source `LAC`), `sonicaudit` audits entire libraries in parallel and surfaces hidden problems that break players or waste storage:
@@ -130,7 +154,7 @@ Opens a local Hi-Fi Forensic Studio in your browser (`http://127.0.0.1:8765/`) f
 
 ## Roadmap
 
-- **Planned**: Safe embedded artwork downscaling (`--resize-art`), WAV malformed-ID3 repair, and duplicate album/track detection.
+- **Planned**: Safe embedded artwork downscaling (`--resize-art`), WAV malformed-ID3 repair, and album-level duplicate detection.
 - **PyPI**: Publish official `pip install sonicaudit` package via GitHub Actions Trusted Publishing.
 
 ---

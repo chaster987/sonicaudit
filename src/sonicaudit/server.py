@@ -7,6 +7,7 @@ import html
 import json
 import secrets
 import socket
+import sqlite3
 import sys
 import webbrowser
 from http import HTTPStatus
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from sonicaudit import library, quarantine
 from sonicaudit.checks import AuditOptions
 from sonicaudit.service import AuditService, inspect_audio_file, pick_native_path
 
@@ -166,6 +168,9 @@ class _SonicAuditHandler(BaseHTTPRequestHandler):
 		if path == "/styles.css":
 			self._serve_asset("styles.css", "text/css; charset=utf-8")
 			return
+		if path == "/library.js":
+			self._serve_asset("library.js", "application/javascript; charset=utf-8")
+			return
 		if path == "/app.js":
 			self._serve_asset("app.js", "application/javascript; charset=utf-8")
 			return
@@ -174,6 +179,26 @@ class _SonicAuditHandler(BaseHTTPRequestHandler):
 			return
 
 		parts = [p for p in path.split("/") if p]
+		if path == "/api/quarantine" or (parts[:2] == ["api", "history"] and len(parts) in (2, 3)):
+			if not self._require_csrf():
+				return
+			db = self.server.service.database
+			try:
+				if path == "/api/quarantine":
+					data = quarantine.entries(db)
+				elif len(parts) == 2:
+					data = library.history(db)
+				else:
+					data = library.snapshot(db, parts[2])
+			except (OSError, sqlite3.Error) as exc:
+				self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+				return
+			if data is None:
+				self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown scan"})
+			else:
+				self._send_json(HTTPStatus.OK, data)
+			return
+
 		if len(parts) == 3 and parts[0] == "api" and parts[1] == "scans":
 			snap = self.server.service.get_job_snapshot(parts[2])
 			if snap is None:
@@ -229,6 +254,24 @@ class _SonicAuditHandler(BaseHTTPRequestHandler):
 			self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
 			return
 
+		if path in ("/api/quarantine", "/api/quarantine/restore"):
+			if body.get("confirm") is not True:
+				self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Confirmation required"})
+				return
+			try:
+				if path.endswith("/restore"):
+					self.server.service.restore(str(body.get("id", "")))
+				else:
+					group, item = body.get("group"), body.get("item")
+					if not all(type(n) is int and n >= 0 for n in (group, item)):
+						raise ValueError("Invalid group or track")
+					self.server.service.isolate(str(body.get("job_id", "")), group, item)
+			except (ValueError, OSError, sqlite3.Error) as exc:
+				self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+				return
+			self._send_json(HTTPStatus.OK, {"ok": True})
+			return
+
 		if path == "/api/pick-folder":
 			chosen = pick_native_path(mode="folder")
 			self._send_json(HTTPStatus.OK, {"path": chosen})
@@ -252,7 +295,13 @@ class _SonicAuditHandler(BaseHTTPRequestHandler):
 			except ValueError as exc:
 				self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
 				return
+			mode = body.get("duplicates", "off")
+			if mode not in ("off", "exact", "audio"):
+				self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid duplicate mode"})
+				return
 			opts = AuditOptions(
+				duplicates=mode,
+				refresh=body.get("refresh") is True,
 				max_art_kb=max_art_kb,
 				check_replaygain=bool(body.get("check_replaygain", True)),
 				check_artwork=bool(body.get("check_artwork", True)),

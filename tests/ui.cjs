@@ -71,6 +71,40 @@ async function main() {
     wav.writeUInt32LE(wav.length - 44, 40);
     const track = path.join(root, "silent.wav");
     fs.writeFileSync(track, wav);
+    const twin = path.join(root, "另一份.wav");
+    fs.writeFileSync(twin, wav);
+    await page.fill("#dir-input", root);
+    for (const count of [0, 2]) {
+      await page.click("#btn-start-scan");
+      await page.waitForSelector("#open-compare");
+      assert.match(await page.textContent("#index-stats"), new RegExp("复用 " + count));
+    }
+    await page.click("#open-compare");
+    await page.waitForSelector(".group-row");
+    assert.equal(await page.locator(".group-row").count(), 1);
+    assert.equal(await page.locator(".versions tr:first-child td").count(), 2);
+    await page.check(".difference input");
+    assert.ok(await page.locator("tr.same").first().isHidden());
+    await checkWidth();
+    await page.fill("#group-search", "does-not-match");
+    assert.equal(await page.locator(".group-row").count(), 0);
+    await page.fill("#group-search", "另一份");
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByText("隔离副本", {exact:true}).first().click();
+    await page.waitForSelector(".track-actions button:disabled");
+    assert.notEqual(fs.existsSync(twin), fs.existsSync(track));
+    await page.click('[data-tab="history"]');
+    await page.waitForSelector("#quarantine button");
+    page.once("dialog", dialog => dialog.accept());
+    await page.click("#quarantine button");
+    await page.waitForSelector("#quarantine button", {state:"detached"});
+    assert.ok(fs.readFileSync(twin).equals(wav) && fs.readFileSync(track).equals(wav));
+    await page.locator(".history-row").first().click();
+    await page.waitForSelector("#history-record h2");
+    await checkWidth();
+    await page.locator("#history-record button").first().click();
+    await page.waitForSelector(".versions");
+    assert.equal(await page.locator(".track-actions").count(), 0);
     await page.click('[data-tab="inspect"]');
     await page.fill("#file-input", track);
     await page.click("#btn-inspect-file");
@@ -81,7 +115,7 @@ async function main() {
     assert.equal(await page.getByText("Insufficient data", { exact: true }).count(), 3);
     await checkWidth();
     assert.deepEqual(errors, []);
-    console.log("Passed: layout, language switch, delayed preview, apply, silent audio");
+    console.log("Passed: layout, language switch, delayed preview, apply, duplicates, cache, quarantine, restore, history, silent audio");
   } finally {
     await browser.close();
     fs.rmSync(root, { recursive: true, force: true });

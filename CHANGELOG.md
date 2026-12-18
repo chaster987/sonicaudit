@@ -5,6 +5,15 @@ All notable changes to `sonicaudit` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-18
+
+- Compare byte-identical files, decoded audio and candidate versions in the Web UI, CLI and exports.
+- Reuse unchanged track checks in SQLite and review the last 30 completed scans locally.
+- Allow explicit quarantine and restoration of verified exact duplicates.
+- Recover interrupted moves using file identity and SHA-256 without overwriting existing files.
+- Skip worker dispatch for cache hits and compress scan findings in batches.
+- Refine the black and gold interface with compact controls and a comparison table that highlights differences.
+
 ## [0.3.2] - 2026-12-18
 
 - Added a portable Windows x64 executable with native file dialogs, a shared waveform icon and automatic browser launch.

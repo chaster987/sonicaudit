@@ -14,12 +14,14 @@
       <div class="brand">
         <img class="brand-mark" src="/icon.svg" width="36" height="36" alt="">
         <span class="brand-name">SonicAudit</span>
-        <span id="version-badge" class="chip mono">v0.3.2</span>
+        <span id="version-badge" class="chip mono">v0.4.0</span>
 
       </div>
       <nav class="tabs" aria-label="SonicAudit">
         <button class="tab active" data-tab="audit" data-i18n="tab_audit">曲库体检</button>
+        <button class="tab" data-tab="compare" data-i18n="compare">重复音乐</button>
         <button class="tab" data-tab="inspect" data-i18n="tab_inspect">单曲频谱透视</button>
+        <button class="tab" data-tab="history" data-i18n="history">扫描历史</button>
       </nav>
       <div class="utilities">
         <span class="server-light" id="server-light" role="status"></span>
@@ -47,7 +49,6 @@
           <rect width="100%" height="100%" fill="url(#hide-grain)"/>
         </svg>
         <div class="record" aria-hidden="true"><span></span></div>
-        <div class="eyebrow mono" aria-hidden="true">HI-FI AUDIO ANALYSIS</div>
         <h1 data-i18n="welcome_title">给音乐库做一次体检</h1>
         <p data-i18n="welcome_desc"></p>
       </div>
@@ -61,6 +62,15 @@
         </div>
 
         <div class="checks">
+          <label class="check">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16H2V3h13v2M8 8h13v13H8zM12 12h5m-5 4h3"/></svg>
+            <span><strong data-i18n="compare"></strong><small id="match-help"></small></span>
+            <select class="select" id="match-mode" aria-describedby="match-help">
+              <option value="off" data-i18n="match_off"></option>
+              <option value="exact" selected data-i18n="match_exact"></option>
+              <option value="audio" data-i18n="match_audio"></option>
+            </select>
+          </label>
           <label class="check">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l3-8 5 16 3-8h5"/></svg>
             <input id="opt-spectral" type="checkbox">
@@ -97,6 +107,7 @@
               <option value="8">8</option>
             </select>
           </label>
+          <label><input type="checkbox" id="opt-refresh"> <span data-i18n="refresh"></span></label>
           <span id="ffmpeg-badge" class="chip mono muted">FFmpeg …</span>
           </div>
         </details>
@@ -116,6 +127,10 @@
       <!-- RESULTS DASHBOARD -->
       <div id="audit-results" class="hidden">
         <p id="result-note" role="status"></p>
+        <div class="scan-strip">
+          <span id="index-stats"></span>
+          <button class="link" id="open-compare"></button>
+        </div>
         <div class="dashboard-grid">
           <div class="panel score-card">
             <div class="gauge-wrap">
@@ -199,6 +214,41 @@
 
     </section>
 
+    <section id="tab-compare" class="tab-panel">
+      <div class="section-heading">
+        <h1 data-i18n="compare"></h1>
+        <button id="current-comparison" class="link" data-i18n="latest"></button>
+      </div>
+      <p id="comparison-source" class="mono muted"></p>
+      <p id="comparison-note" role="status"></p>
+      <div class="comparison-layout">
+        <div id="group-nav">
+          <div class="toolbar">
+            <select id="kind" class="select">
+              <option value="all" data-i18n="all_matches"></option>
+              <option value="exact" data-i18n="match_exact"></option>
+              <option value="pcm" data-i18n="pcm"></option>
+              <option value="possible" data-i18n="possible"></option>
+            </select>
+            <input type="search" id="group-search" class="input input-sm">
+          </div>
+          <div id="groups"></div>
+        </div>
+        <div id="comparison"></div>
+      </div>
+    </section>
+
+    <section id="tab-history" class="tab-panel">
+      <div class="section-heading">
+        <h1 data-i18n="history"></h1>
+        <button class="link" id="reload-history" data-i18n="reload"></button>
+      </div>
+      <p class="muted" data-i18n="history_hint"></p>
+      <div id="quarantine"></div>
+      <div id="history-list"></div>
+      <div id="history-record"></div>
+    </section>
+
     <!-- TAB 2: SINGLE-FILE FORENSIC SPECTRUM INSPECTOR -->
     <section id="tab-inspect" class="tab-panel">
       <div class="panel control-panel">
@@ -250,6 +300,7 @@
     </section>
   </main>
 
+  <script src="/library.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from sonicaudit import __version__
+from sonicaudit import __version__, library, quarantine
 from sonicaudit.checks import (
 	AuditOptions,
 	AuditReport,
@@ -73,6 +73,8 @@ class ScanJob:
 			"error": self.error,
 			"fixes_applied": self.fixes_applied,
 			"options": {
+				"duplicates": self.options.duplicates,
+				"refresh": self.options.refresh,
 				"spectral": self.options.spectral,
 				"verify_md5": self.options.verify_md5,
 				"check_replaygain": self.options.check_replaygain,
@@ -85,7 +87,10 @@ class ScanJob:
 		if self.report is not None:
 			rep = self.report
 			code_counts = Counter(f.code for f in rep.findings)
-			fixable_count = sum(1 for f in rep.findings if f.fix_action)
+			payload["stats"] = rep.stats()
+			fixable_count = 0
+			if self.status == "completed" and not self.fixes_applied:
+				fixable_count = sum(1 for f in rep.findings if f.fix_action)
 			payload["health_score"] = compute_health_score(rep)
 			payload["audio_files_scanned"] = rep.audio_files_scanned
 			payload["cue_files_scanned"] = rep.cue_files_scanned
@@ -98,6 +103,7 @@ class ScanJob:
 			}
 			payload["code_counts"] = dict(code_counts.most_common())
 			if include_findings:
+				payload["duplicates"] = rep.duplicates
 				root = Path(rep.root)
 				items = []
 				for f in rep.findings:
@@ -267,7 +273,8 @@ def pick_native_path(*, mode: str = "folder") -> str | None:
 class AuditService:
 	"""Thread-safe coordinator for background library scans, fixes, and exports."""
 
-	def __init__(self) -> None:
+	def __init__(self, database: Path | None = None) -> None:
+		self.database = database or library.database_path()
 		self._lock = threading.Lock()
 		self._fix_lock = threading.Lock()
 		self._jobs: dict[str, ScanJob] = {}
@@ -313,6 +320,7 @@ class AuditService:
 					options,
 					progress_callback=_on_progress,
 					cancel_event=job.cancel_event,
+					database=self.database,
 				)
 				with self._lock:
 					if job.cancel_event.is_set():
@@ -341,71 +349,13 @@ class AuditService:
 	def get_job_snapshot(
 		self, job_id: str, *, include_findings: bool | None = None
 	) -> dict[str, Any] | None:
-		"""Return a thread-safe, torn-read-free snapshot dictionary for a scan job."""
 		with self._lock:
 			job = self._jobs.get(job_id)
 			if job is None:
 				return None
-			status = job.status
-			done = job.done
-			total = job.total
-			started_at = job.started_at
-			finished_at = job.finished_at
-			error = job.error
-			fixes_applied = job.fixes_applied
-			report = job.report
-			opts = job.options
-			directory = job.directory
-			want_findings = (status != "running") if include_findings is None else include_findings
-
-		now = finished_at if finished_at is not None else time.time()
-		payload: dict[str, Any] = {
-			"job_id": job_id,
-			"directory": directory,
-			"status": status,
-			"done": done,
-			"total": total,
-			"elapsed_sec": round(max(0.0, now - started_at), 2),
-			"error": error,
-			"fixes_applied": fixes_applied,
-			"options": {
-				"spectral": opts.spectral,
-				"verify_md5": opts.verify_md5,
-				"check_replaygain": opts.check_replaygain,
-				"check_artwork": opts.check_artwork,
-				"check_cue": opts.check_cue,
-				"max_art_kb": opts.max_art_kb,
-				"workers": opts.workers,
-			},
-		}
-		if report is not None:
-			code_counts = Counter(f.code for f in report.findings)
-			fixable_count = (
-				sum(1 for f in report.findings if f.fix_action) if status == "completed" else 0
-			)
-			payload["health_score"] = compute_health_score(report)
-			payload["audio_files_scanned"] = report.audio_files_scanned
-			payload["cue_files_scanned"] = report.cue_files_scanned
-			payload["summary"] = {
-				"errors": report.error_count,
-				"warnings": report.warning_count,
-				"info": report.info_count,
-				"total": len(report.findings),
-				"fixable": fixable_count,
-			}
-			payload["code_counts"] = dict(code_counts.most_common())
-			if want_findings:
-				root = Path(report.root)
-				items = []
-				for f in report.findings:
-					d = f.to_dict()
-					try:
-						d["rel_path"] = str(Path(f.path).relative_to(root))
-					except ValueError:
-						d["rel_path"] = f.path
-					items.append(d)
-				payload["findings"] = items
-		return payload
+			snapshot = replace(job)
+		include = snapshot.status != "running" if include_findings is None else include_findings
+		return snapshot.to_dict(include_findings=include)
 
 	def cancel_job(self, job_id: str) -> bool:
 		with self._lock:
@@ -479,6 +429,19 @@ class AuditService:
 			{"code": r.code, "path": r.path, "status": r.status, "detail": r.detail}
 			for r in results
 		]
+
+	def isolate(self, job_id: str, group: int, item: int) -> str:
+		with self._fix_lock:
+			job = self.get_job(job_id)
+			if not job or job.status != "completed" or not job.report or job.fixes_applied:
+				raise ValueError("Use a completed live scan without applied repairs.")
+			if group < 0 or group >= len(job.report.duplicates):
+				raise ValueError("Invalid duplicate group")
+			return quarantine.isolate(self.database, job.report.duplicates[group], item)
+
+	def restore(self, entry: str) -> None:
+		with self._fix_lock:
+			quarantine.restore(self.database, entry)
 
 	def export_report(self, job_id: str, fmt: str) -> tuple[str, str, bytes]:
 		if fmt not in ("html", "json"):
