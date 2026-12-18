@@ -80,6 +80,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 	ident = sub.add_parser("identify", help="Detect real audio format from file headers")
 	ident.add_argument("files", nargs="+", help="One or more audio files to inspect")
+
+	ui = sub.add_parser("ui", help="Launch the local interactive Hi-Fi desktop web app")
+	ui.add_argument(
+		"--port", type=int, default=8765, help="Localhost port (default: 8765, falls back if busy)"
+	)
+	ui.add_argument(
+		"--no-browser", action="store_true", help="Start server without opening browser"
+	)
 	return parser
 
 
@@ -182,6 +190,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 		return _cmd_scan(args)
 	if args.command == "identify":
 		return _cmd_identify(args)
+	if args.command == "ui":
+		from sonicaudit.server import run_ui_server
+
+		return run_ui_server(port=max(0, args.port), open_browser=not args.no_browser)
 	return 2
 
 

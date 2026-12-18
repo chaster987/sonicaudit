@@ -80,6 +80,14 @@ sonicaudit scan /path/to/Music --fix
 sonicaudit identify track01.flac mystery.mp3
 ```
 
+### 5. Launch the local interactive desktop web app (with FFT Spectrum Canvas)
+
+```bash
+sonicaudit ui
+```
+
+Opens a local Hi-Fi Forensic Studio in your browser (`http://127.0.0.1:8765/`) featuring native folder selection, live scan progress & cancel, one-click safe fix preview (with CUE text preview), and an interactive FFT Power Spectrum visualizer with 16 kHz / 20 kHz / 22.05 kHz CD Nyquist markers.
+
 ---
 
 ## Check Codes

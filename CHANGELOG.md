@@ -5,6 +5,15 @@ All notable changes to `sonicaudit` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-18
+
+### Added
+- **Local Desktop Web App (`sonicaudit ui`)**: Modular backend service (`sonicaudit.service`), localhost-only HTTP API server with per-session CSRF token (`sonicaudit.server`), and zero-dependency dark Hi-Fi frontend (`src/sonicaudit/web/`):
+  - Bilingual Chinese / English toggle (`中文 / EN`), native OS folder & file picker, live scan progress bar with cancellation (`cancel_event`), 0–100 circular Health Score gauge, clickable code filter pills, and HTML/JSON export.
+  - Interactive Safe Fix preview drawer (with decoded CUE line preview) and one-click safe fix execution.
+  - **Single-File Forensic Spectrum Inspector**: interactive HTML5 `<canvas>` FFT power spectrum curve (0 Hz – Nyquist) with 16 kHz / 20 kHz / 22.05 kHz CD Nyquist reference lines and hover crosshair readout.
+- **Modular Architecture**: Separated `magic`, `forensics`, `checks`, `fixer`, `report`, `service`, `server`, and static `web/` frontend assets.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

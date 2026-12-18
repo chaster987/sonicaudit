@@ -47,6 +47,9 @@ sonicaudit scan /path/to/Music --fix
 
 # 单独识别文件真实格式（含 DRM 与伪装压缩包）
 sonicaudit identify song.flac mystery.mp3
+
+# 启动本地桌面图形化工作台（含实时进度条、安全修复抽屉与交互式 FFT 频谱画布）
+sonicaudit ui
 ```
 
 ---

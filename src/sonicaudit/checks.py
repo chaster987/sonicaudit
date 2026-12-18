@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -664,6 +665,7 @@ def audit_directory(
 	options: AuditOptions | None = None,
 	*,
 	progress_callback: Callable[[int, int], None] | None = None,
+	cancel_event: threading.Event | None = None,
 ) -> AuditReport:
 	"""Recursively audit a music library directory and return a structured AuditReport."""
 	opts = options or AuditOptions()
@@ -733,6 +735,8 @@ def audit_directory(
 
 	if effective_workers <= 1 or total_audio <= 1:
 		for filepath, dirpath, has_folder_art in audio_tasks:
+			if cancel_event is not None and cancel_event.is_set():
+				break
 			try:
 				file_findings, album_entry = _audit_audio_file(
 					filepath, dirpath, has_folder_art, opts, max_art_bytes
@@ -751,6 +755,10 @@ def audit_directory(
 				for filepath, dirpath, has_folder_art in audio_tasks
 			}
 			for fut in as_completed(future_to_path):
+				if cancel_event is not None and cancel_event.is_set():
+					aborted = True
+					pool.shutdown(wait=False, cancel_futures=True)
+					break
 				filepath = future_to_path[fut]
 				try:
 					file_findings, album_entry = fut.result()

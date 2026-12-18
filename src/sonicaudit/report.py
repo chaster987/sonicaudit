@@ -92,10 +92,16 @@ def write_json_report(report: AuditReport, out_path: str | Path) -> Path:
 	return target
 
 
-def write_html_report(report: AuditReport, out_path: str | Path) -> Path:
-	"""Write a self-contained offline interactive HTML report (zero external CDN calls)."""
-	target = Path(out_path)
-	target.parent.mkdir(parents=True, exist_ok=True)
+def compute_health_score(report: AuditReport) -> int:
+	"""Compute a 0-100 library health score from an AuditReport."""
+	total_items = max(1, report.audio_files_scanned + report.cue_files_scanned)
+	err_ratio = report.error_count / total_items
+	warn_ratio = report.warning_count / total_items
+	return max(0, min(100, round(100 - (err_ratio * 120 + warn_ratio * 40))))
+
+
+def render_html_report(report: AuditReport) -> str:
+	"""Render a self-contained offline interactive HTML report (zero external CDN calls)."""
 	root = Path(report.root)
 
 	rows_html: list[str] = []
@@ -121,10 +127,7 @@ def write_html_report(report: AuditReport, out_path: str | Path) -> Path:
 			f"</tr>"
 		)
 
-	total_items = max(1, report.audio_files_scanned + report.cue_files_scanned)
-	err_ratio = report.error_count / total_items
-	warn_ratio = report.warning_count / total_items
-	health_score = max(0, min(100, round(100 - (err_ratio * 120 + warn_ratio * 40))))
+	health_score = compute_health_score(report)
 	score_color = "var(--ok)" if health_score >= 85 else ("var(--warn)" if health_score >= 60 else "var(--err)")
 
 	code_pills_html = "".join(
@@ -245,5 +248,12 @@ input.addEventListener("input", apply);
 </body>
 </html>
 """
-	target.write_text(doc, encoding="utf-8")
+	return doc
+
+
+def write_html_report(report: AuditReport, out_path: str | Path) -> Path:
+	"""Write a self-contained offline interactive HTML report (zero external CDN calls)."""
+	target = Path(out_path)
+	target.parent.mkdir(parents=True, exist_ok=True)
+	target.write_text(render_html_report(report), encoding="utf-8")
 	return target

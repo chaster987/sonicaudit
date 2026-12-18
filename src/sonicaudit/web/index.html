@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="sa-token" content="__SONICAUDIT_TOKEN__">
+  <title>SonicAudit — Hi-Fi Lossless Library Forensic Studio</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-name">SONICAUDIT</span>
+        <span id="version-badge" class="chip mono">v0.3.0</span>
+        <span id="ffmpeg-badge" class="chip mono muted">FFmpeg …</span>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="audit" data-i18n="tab_audit">曲库体检</button>
+        <button class="tab" data-tab="inspect" data-i18n="tab_inspect">单曲频谱透视</button>
+      </nav>
+      <button id="lang-toggle" class="btn btn-ghost btn-sm mono" title="Switch language">EN</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: LIBRARY AUDIT -->
+    <section id="tab-audit" class="tab-panel active">
+      <div class="panel control-panel">
+        <div class="input-row">
+          <input id="dir-input" class="input mono" type="text" placeholder="E:\Music  或  /path/to/Music">
+          <button id="btn-pick-folder" class="btn btn-secondary" data-i18n="btn_browse">浏览目录</button>
+          <button id="btn-start-scan" class="btn btn-primary" data-i18n="btn_scan">开始体检</button>
+          <button id="btn-cancel-scan" class="btn btn-danger hidden" data-i18n="btn_cancel">取消扫描</button>
+        </div>
+
+        <div class="options-row">
+          <label class="toggle-chip highlight">
+            <input id="opt-spectral" type="checkbox">
+            <span data-i18n="opt_spectral">频谱法医（假无损 / 假 Hi-Res / 假 24-bit）</span>
+          </label>
+          <label class="toggle-chip">
+            <input id="opt-md5" type="checkbox">
+            <span data-i18n="opt_md5">FLAC MD5 校验</span>
+          </label>
+          <label class="toggle-chip">
+            <input id="opt-rg" type="checkbox" checked>
+            <span data-i18n="opt_rg">ReplayGain</span>
+          </label>
+          <label class="toggle-chip">
+            <input id="opt-art" type="checkbox" checked>
+            <span data-i18n="opt_art">封面体积</span>
+          </label>
+          <label class="toggle-chip">
+            <input id="opt-cue" type="checkbox" checked>
+            <span data-i18n="opt_cue">CUE 编码/断链</span>
+          </label>
+          <label class="inline-select">
+            <span data-i18n="opt_workers">线程</span>
+            <select id="opt-workers" class="select mono">
+              <option value="0" selected>Auto</option>
+              <option value="1">1</option>
+              <option value="4">4</option>
+              <option value="8">8</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="scan-progress" class="progress-box hidden">
+          <div class="progress-meta">
+            <span id="progress-label" class="mono">Scanning…</span>
+            <span id="progress-elapsed" class="mono muted">0.0s</span>
+          </div>
+          <div class="progress-track">
+            <div id="progress-bar" class="progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+        <div id="scan-error" class="alert alert-error hidden"></div>
+      </div>
+
+      <!-- RESULTS DASHBOARD -->
+      <div id="audit-results" class="hidden">
+        <div class="dashboard-grid">
+          <div class="panel score-card">
+            <div class="gauge-wrap">
+              <svg class="gauge" viewBox="0 0 120 120">
+                <circle class="gauge-bg" cx="60" cy="60" r="50"></circle>
+                <circle id="gauge-arc" class="gauge-fg" cx="60" cy="60" r="50"
+                        stroke-dasharray="314.16" stroke-dashoffset="314.16"></circle>
+              </svg>
+              <div class="gauge-val">
+                <span id="score-num" class="mono">--</span>
+                <small data-i18n="health_score">健康分</small>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="panel kpi"><div id="kpi-audio" class="kpi-n mono">0</div><div class="kpi-l" data-i18n="kpi_audio">音频文件</div></div>
+            <div class="panel kpi"><div id="kpi-cue" class="kpi-n mono">0</div><div class="kpi-l" data-i18n="kpi_cue">CUE 列表</div></div>
+            <div class="panel kpi"><div id="kpi-err" class="kpi-n mono c-err">0</div><div class="kpi-l" data-i18n="kpi_err">错误 Errors</div></div>
+            <div class="panel kpi"><div id="kpi-warn" class="kpi-n mono c-warn">0</div><div class="kpi-l" data-i18n="kpi_warn">警告 Warnings</div></div>
+            <div class="panel kpi"><div id="kpi-info" class="kpi-n mono c-info">0</div><div class="kpi-l" data-i18n="kpi_info">提示 Info</div></div>
+            <div class="panel kpi actions-kpi">
+              <div class="kpi-actions">
+                <button id="btn-fix-preview" class="btn btn-amber btn-sm hidden" data-i18n="btn_fix_preview">安全修复预览</button>
+                <button id="btn-export-html" class="btn btn-secondary btn-sm" data-i18n="btn_export_html">导出 HTML</button>
+                <button id="btn-export-json" class="btn btn-secondary btn-sm" data-i18n="btn_export_json">导出 JSON</button>
+              </div>
+              <div id="scan-meta-note" class="kpi-l mono"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SAFE FIX DRAWER -->
+        <div id="fix-drawer" class="panel fix-drawer hidden">
+          <div class="drawer-head">
+            <div>
+              <h3 data-i18n="fix_title">安全自动修复预览（绝不覆盖已有文件）</h3>
+              <p class="muted small" data-i18n="fix_sub">仅执行高置信度的错后缀重命名（W001）与旧编码 CUE 转 UTF-8（W302）。</p>
+            </div>
+            <div class="drawer-actions">
+              <button id="btn-apply-fixes" class="btn btn-amber" data-i18n="btn_apply_fixes">确认执行安全修复</button>
+              <button id="btn-close-fix" class="btn btn-ghost btn-sm">✕</button>
+            </div>
+          </div>
+          <div id="fix-list" class="fix-list"></div>
+        </div>
+
+        <!-- FILTERS & TABLE -->
+        <div class="panel table-panel">
+          <div class="toolbar">
+            <div class="pill-group" id="sev-pills">
+              <button class="pill active" data-sev="all" data-i18n="filter_all">全部</button>
+              <button class="pill" data-sev="error" data-i18n="filter_err">错误</button>
+              <button class="pill" data-sev="warning" data-i18n="filter_warn">警告</button>
+              <button class="pill" data-sev="info" data-i18n="filter_info">提示</button>
+            </div>
+            <input id="search-input" class="input input-sm" type="search" placeholder="搜索路径、代码、说明…">
+          </div>
+          <div id="code-pills" class="toolbar codebar"></div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="col_sev">级别</th>
+                  <th data-i18n="col_code">代码</th>
+                  <th data-i18n="col_path">文件路径</th>
+                  <th data-i18n="col_msg">详情与建议</th>
+                  <th data-i18n="col_act">操作</th>
+                </tr>
+              </thead>
+              <tbody id="findings-tbody"></tbody>
+            </table>
+          </div>
+          <div id="table-footer" class="table-footer hidden">
+            <span id="table-count" class="muted mono small"></span>
+            <button id="btn-load-more" class="btn btn-secondary btn-sm" data-i18n="btn_more">加载更多</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- EMPTY WELCOME -->
+      <div id="audit-welcome" class="panel welcome">
+        <div class="welcome-title" data-i18n="welcome_title">选择你的本地音乐目录，开始 Hi-Fi 法医级体检</div>
+        <p class="muted" data-i18n="welcome_desc">
+          自动识别假无损、假 Hi-Res 升频、假 24-bit 零填充、QQ/网易云加密伪装容器、错后缀音轨与乱码 CUE——纯本地运行，绝不上传任何音频文件。
+        </p>
+      </div>
+    </section>
+
+    <!-- TAB 2: SINGLE-FILE FORENSIC SPECTRUM INSPECTOR -->
+    <section id="tab-inspect" class="tab-panel">
+      <div class="panel control-panel">
+        <div class="input-row">
+          <input id="file-input" class="input mono" type="text" placeholder="E:\Music\track.flac">
+          <button id="btn-pick-file" class="btn btn-secondary" data-i18n="btn_pick_file">选择音频</button>
+          <button id="btn-inspect-file" class="btn btn-primary" data-i18n="btn_inspect">深度透视</button>
+        </div>
+        <div id="inspect-error" class="alert alert-error hidden"></div>
+      </div>
+
+      <div id="inspect-loading" class="panel welcome hidden">
+        <div class="mono muted" data-i18n="inspect_loading">正在解码采样片段并计算 FFT 频谱…</div>
+      </div>
+
+      <div id="inspect-results" class="hidden">
+        <div class="panel inspect-header">
+          <div>
+            <h2 id="insp-name" class="mono"></h2>
+            <div id="insp-path" class="muted mono small"></div>
+          </div>
+          <div id="insp-badges" class="badge-row"></div>
+        </div>
+
+        <div id="insp-alert" class="alert hidden"></div>
+
+        <div class="telemetry-grid" id="insp-telemetry"></div>
+
+        <div id="insp-forensics-wrap" class="hidden">
+          <div class="verdict-grid" id="insp-verdicts"></div>
+          <div class="panel spectrum-panel">
+            <div class="spectrum-head">
+              <div>
+                <h3 data-i18n="spec_title">平均功率频谱曲线（FFT Forensic Spectrum）</h3>
+                <span class="muted small" data-i18n="spec_legend">虚线标记：16 kHz (MP3 128k) · 20 kHz (MP3 320k) · 22.05 kHz (CD Nyquist)</span>
+              </div>
+              <div id="spec-readout" class="mono chip">Hover chart</div>
+            </div>
+            <canvas id="spectrum-canvas" width="960" height="320"></canvas>
+          </div>
+        </div>
+
+        <div class="panel tags-panel">
+          <h3 data-i18n="tags_title">元数据标签</h3>
+          <div id="insp-tags" class="tags-grid"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

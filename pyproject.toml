@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sonicaudit"
-version = "0.2.0"
+version = "0.3.0"
 description = "Fast, forensic health-check and safe repair CLI for lossless & Hi-Fi music libraries."
 readme = "README.md"
 license = { text = "MIT" }
@@ -46,6 +46,9 @@ Changelog = "https://github.com/chaster987/sonicaudit/blob/main/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+sonicaudit = ["web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -10,7 +10,7 @@ import struct
 import subprocess
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sonicaudit.magic import parse_wav_pcm_info, read_flac_streaminfo
@@ -35,6 +35,7 @@ class ForensicResult:
 	fake_24bit_detail: str = ""
 	clipped_runs: int = 0
 	frames_analyzed: int = 0
+	spectrum_points: list[tuple[int, float]] = field(default_factory=list)
 
 
 def has_ffmpeg() -> bool:
@@ -286,6 +287,26 @@ def _s32_to_mono_floats(samples: Sequence[int], channels: int) -> list[float]:
 	return mono
 
 
+def _downsample_spectrum(
+	avg_pwr: list[float], sample_rate: int, points: int = 160
+) -> list[tuple[int, float]]:
+	"""Downsample power spectrum into (freq_hz, power_db) pairs for compact UI visualization."""
+	n_bins = len(avg_pwr)
+	if n_bins <= 2 or sample_rate <= 0:
+		return []
+	n_fft = (n_bins - 1) * 2
+	bin_hz = sample_rate / n_fft
+	step = max(1, (n_bins - 1) // max(1, points))
+	out: list[tuple[int, float]] = []
+	for start in range(1, n_bins, step):
+		end = min(n_bins, start + step)
+		mean_p = sum(avg_pwr[start:end]) / (end - start)
+		db = -140.0 if mean_p <= 1e-14 else round(10.0 * math.log10(mean_p), 2)
+		mid_bin = (start + end - 1) * 0.5
+		out.append((round(mid_bin * bin_hz), db))
+	return out
+
+
 def analyze_audio_forensics(
 	filepath: str | Path,
 	*,
@@ -294,6 +315,7 @@ def analyze_audio_forensics(
 	channels: int,
 	bits_per_sample: int,
 	duration: float,
+	include_spectrum: bool = False,
 ) -> ForensicResult | None:
 	"""Run spectral cutoff, upsampled Hi-Res, fake 24-bit, and clipping forensics."""
 	if detected_format not in LOSSLESS_FORMATS:
@@ -353,6 +375,8 @@ def analyze_audio_forensics(
 		return result
 
 	avg_pwr = [v / active_frames for v in accum]
+	if include_spectrum:
+		result.spectrum_points = _downsample_spectrum(avg_pwr, sr)
 	mid_db = _band_power_db(avg_pwr, sr, 1000.0, 8000.0)
 	if mid_db < -48.0:
 		return result
