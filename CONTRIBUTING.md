@@ -30,3 +30,15 @@ Pass the local server URL as the first argument if its port changed. Set
 - Every new check code or format signature should include automated unit tests using synthetic or generated fixtures.
 - Never silently mutate user audio files — any fix action must be strictly opt-in via `--fix`, support `--dry-run`, and never overwrite existing files.
 - Open an issue before large architectural changes so we can align on design.
+
+## Windows builds and releases
+
+On Windows x64 use Python 3.13 with Tcl/Tk. After installing the development dependencies, run from the repository root:
+
+```powershell
+python -m pip install pyinstaller==6.22.3
+python -m PyInstaller --clean --noconfirm --onefile --noupx --name SonicAudit --icon tools/SonicAudit.ico --collect-data sonicaudit tools/portable.py
+python tools/smoke_portable.py dist/SonicAudit.exe (python -c "import sonicaudit; print(sonicaudit.__version__)")
+```
+
+The Windows portable workflow builds a test artifact on main. To release, update the versions in pyproject.toml, __init__.py and index.html, update the changelog and verify the main build. Push a matching vX.Y.Z tag. The tag run tests the EXE, verifies its checksum and publishes both files with the built-in GitHub token. An existing release is never overwritten.

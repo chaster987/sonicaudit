@@ -5,6 +5,12 @@ All notable changes to `sonicaudit` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-18
+
+- Added a portable Windows x64 executable with native file dialogs, a shared waveform icon and automatic browser launch.
+- Refined the black and gold interface with instrument ticks, switches, local status and decoder guidance.
+- Added automatic Windows builds, packaged smoke tests, SHA-256 checksums and tag-based GitHub Releases.
+
 ## [0.3.1] - 2026-12-18
 
 - Recheck source identity before renaming and CUE contents before conversion. Skip stale fixes.

@@ -160,6 +160,9 @@ class _SonicAuditHandler(BaseHTTPRequestHandler):
 		if path in ("/", "/index.html"):
 			self._serve_index()
 			return
+		if path == "/icon.svg":
+			self._serve_asset("icon.svg", "image/svg+xml")
+			return
 		if path == "/styles.css":
 			self._serve_asset("styles.css", "text/css; charset=utf-8")
 			return

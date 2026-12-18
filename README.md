@@ -1,16 +1,23 @@
-# sonicaudit
+# <img src="src/sonicaudit/web/icon.svg" width="38" alt=""> SonicAudit
 
 [![CI](https://github.com/chaster987/sonicaudit/actions/workflows/ci.yml/badge.svg)](https://github.com/chaster987/sonicaudit/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**Fast, forensic health-check and safe repair CLI for lossless & Hi-Fi music libraries.**
+[English](README.md) · [简体中文](README.zh-CN.md)
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+**Check a local music library for damaged files, suspect transcodes, missing tags and broken CUE references.** Use the desktop web interface or the CLI. Scanning is read-only. Review individual changes before applying repairs.
 
-Built for audiophiles, music hoarders, and self-hosted library users (Tauon, Navidrome, Jellyfin, Roon, foobar2000, MusicBee, DAPs) who want **batch forensic auditing** across mixed Hi-Fi collections (`FLAC`, `WAV`, `DSF`, `DFF`, `ALAC`, `APE`, `WV`, `CUE`) with a single lightweight dependency (`mutagen`).
+[Download for Windows x64](https://github.com/chaster987/sonicaudit/releases/latest) · [CLI quick start](#quick-start)
 
----
+![SonicAudit desktop interface](docs/home-en.png)
+
+## Windows portable
+
+1. Download the Windows x64 EXE from the latest release. Python is bundled. The executable is unsigned. Compare PowerShell’s `Get-FileHash .\filename.exe` against the release’s `SHA256SUMS.txt`.
+2. Double-click the EXE and leave its console open. If the browser stays closed, copy the local URL printed there.
+3. Select a folder and choose **Start Audit**. Review the findings before applying any fixes. Close the console to exit.
+4. For compressed lossless spectrum analysis, install FFmpeg separately. Full FLAC verification uses flac or FFmpeg. Add the tools to PATH and restart SonicAudit.
 
 ## Why sonicaudit?
 

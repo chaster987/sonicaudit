@@ -1,22 +1,23 @@
-# sonicaudit
+# <img src="src/sonicaudit/web/icon.svg" width="38" alt=""> SonicAudit
 
 [![CI](https://github.com/chaster987/sonicaudit/actions/workflows/ci.yml/badge.svg)](https://github.com/chaster987/sonicaudit/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**面向 Hi-Fi 与无损曲库的开源法医级健康体检与安全修复命令行工具。**
+[English](README.md) · [简体中文](README.zh-CN.md)
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+**在本机体检音乐库，查找损坏文件、可疑转码、缺失标签和 CUE 问题。** 支持浏览器界面和命令行。扫描只读，修复前可查看每个文件的变更。
 
-面向 Hi-Fi 发烧友、本地曲库收藏者及自托管音乐用户（Tauon、Navidrome、Jellyfin、Roon、foobar2000、MusicBee、便携数播 DAP），仅需 1 个轻量依赖（`mutagen`），即可多线程批量体检混合格式无损曲库（`FLAC`、`WAV`、`DSF`、`DFF`、`ALAC`、`APE`、`WV`、`CUE`）。
+[下载 Windows x64 免安装版](https://github.com/chaster987/sonicaudit/releases/latest) · [使用命令行](#快速上手)
 
----
+![SonicAudit 黑金版桌面界面](docs/home-zh.png)
 
-## 快速上手
+## Windows 快速开始
 
-运行 `sonicaudit ui`，选择音乐文件夹并开始体检。默认扫描只读，音质分析和 FLAC 校验按需开启。修复前请核对预览中的路径，文件有变动时请重新扫描。取消扫描会停止分派新任务，已启动的解码可能继续到当前文件处理结束。
-
-校验超时（I004）、校验无法完成（I005）和频谱分析无法得出结论（I006）都会单独提示。未发现补零也无法证明原始录音位深。
+1. 下载最新版本的 `SonicAudit-v版本号-Windows-x64.exe`。无需安装 Python。程序未签名，请从官方 Releases 下载，并用 PowerShell 的 `Get-FileHash .\文件名.exe` 对照同一版本的 `SHA256SUMS.txt`。
+2. 双击 EXE，保留控制台窗口。浏览器未自动打开时，复制控制台打印的本机网址。
+3. 选择音乐文件夹，点击「开始体检」。先查看结果，需要修改文件时再打开修复预览。关闭控制台即可退出。
+4. 如需分析 FLAC 等压缩无损格式的频谱，请另装 FFmpeg。完整 FLAC 校验可用 flac 或 FFmpeg。将工具加入 PATH 后重启程序。
 
 ## 核心特色
 

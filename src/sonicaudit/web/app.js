@@ -153,7 +153,27 @@
     return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
   }
 
+  let capabilities;
+  function updateTools() {
+    const zh = lang === "zh";
+    const light = $("server-light");
+    light.textContent = capabilities ? (zh ? "本机已连接" : "Local server") : (zh ? "未连接" : "Offline");
+    light.classList.toggle("online", !!capabilities);
+    if (!capabilities) return;
+    const notes = [];
+    if (!capabilities.ffmpeg && $("opt-spectral").checked) {
+      notes.push(zh ? "当前仅能分析 PCM WAV。分析 FLAC 等格式的频谱需要 FFmpeg。" :
+        "Only PCM WAV analysis is available. Install FFmpeg for FLAC and other formats.");
+    }
+    if (!capabilities.ffmpeg && !capabilities.flac_cli && $("opt-md5").checked) {
+      notes.push(zh ? "完整校验需要安装 flac 或 FFmpeg。" : "Full verification needs flac or FFmpeg.");
+    }
+    $("tool-notice").textContent = notes.join(" ");
+    $("tool-notice").classList.toggle("hidden", !notes.length);
+  }
+
   function applyI18n() {
+    updateTools();
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
     document.title = "SonicAudit · " + t("tab_audit");
     document.querySelectorAll("[data-i18n]").forEach((el) => {
@@ -162,6 +182,7 @@
     $("lang-toggle").textContent = lang === "zh" ? "EN" : "中文";
     $("search-input").placeholder = lang === "zh" ? "搜索路径、代码、说明…" : "Search path, code, or message…";
     if (currentJob) {
+      if (currentJob.summary) updateScanMeta(currentJob);
       const fixable = currentJob.summary?.fixable ?? 0;
       if (fixable > 0 && !currentJob.fixes_applied) {
         $("btn-fix-preview").textContent = `${t("btn_fix_preview")} (${fixable})`;
@@ -210,6 +231,8 @@
   async function loadHealth() {
     try {
       const h = await api("/api/health");
+      capabilities = h;
+      updateTools();
       $("version-badge").textContent = `v${h.version}`;
       const fb = $("ffmpeg-badge");
       fb.textContent = h.ffmpeg ? "FFmpeg ✓" : "FFmpeg ✗ (WAV native)";
@@ -293,7 +316,7 @@
         $("scan-progress").classList.add("hidden");
         showError("scan-error", job.error || "Scan failed");
       } else {
-        $("progress-bar").style.width = "100%";
+        if (job.status === "completed") $("progress-bar").style.width = "100%";
         hideProgressTimer = setTimeout(() => {
           hideProgressTimer = null;
           $("scan-progress").classList.add("hidden");
@@ -322,6 +345,12 @@
     }
   }
 
+  function updateScanMeta(job) {
+    const state = job.status === "completed" ? "已完成" : "已取消";
+    $("scan-meta-note").textContent = (lang === "zh" ? state : job.status.toUpperCase()) +
+      " · " + job.elapsed_sec.toFixed(2) + "s";
+  }
+
   function renderAuditDashboard(job) {
     $("audit-results").classList.remove("hidden");
     const partial = job.status === "cancelled";
@@ -332,14 +361,14 @@
     const arc = $("gauge-arc");
     const circ = 314.16;
     arc.style.strokeDashoffset = String(circ * (1 - score / 100));
-    arc.style.stroke = score >= 85 ? "var(--ok)" : score >= 60 ? "var(--warn)" : "var(--err)";
+    arc.style.stroke = score >= 85 ? "var(--accent)" : score >= 60 ? "var(--warn)" : "var(--err)";
 
     $("kpi-audio").textContent = String(job.audio_files_scanned ?? 0);
     $("kpi-cue").textContent = String(job.cue_files_scanned ?? 0);
     $("kpi-err").textContent = String(job.summary?.errors ?? 0);
     $("kpi-warn").textContent = String(job.summary?.warnings ?? 0);
     $("kpi-info").textContent = String(job.summary?.info ?? 0);
-    $("scan-meta-note").textContent = `${job.status.toUpperCase()} · ${job.elapsed_sec.toFixed(2)}s`;
+    updateScanMeta(job);
 
     const fixable = job.summary?.fixable ?? 0;
     const fixBtn = $("btn-fix-preview");
@@ -679,12 +708,12 @@
     const tele = $("insp-telemetry");
     tele.textContent = "";
     const cards = [
-      ["Sample Rate", info.sample_rate ? `${(info.sample_rate / 1000).toFixed(1)} kHz` : "--"],
-      ["Bit Depth", info.bits_per_sample ? `${info.bits_per_sample}-bit` : "--"],
-      ["Channels", info.channels ? `${info.channels}ch` : "--"],
-      ["Duration", formatDuration(info.duration)],
-      ["File Size", formatBytes(d.size_bytes || 0)],
-      ["Cover Art", d.embedded_art_kb ? `${d.embedded_art_kb} KB` : "None"],
+      [lang === "zh" ? "采样率" : "Sample Rate", info.sample_rate ? `${(info.sample_rate / 1000).toFixed(1)} kHz` : "--"],
+      [lang === "zh" ? "位深" : "Bit Depth", info.bits_per_sample ? `${info.bits_per_sample}-bit` : "--"],
+      [lang === "zh" ? "声道" : "Channels", info.channels ? `${info.channels}ch` : "--"],
+      [lang === "zh" ? "时长" : "Duration", formatDuration(info.duration)],
+      [lang === "zh" ? "文件大小" : "File Size", formatBytes(d.size_bytes || 0)],
+      [lang === "zh" ? "封面" : "Cover Art", d.embedded_art_kb ? `${d.embedded_art_kb} KB` : (lang === "zh" ? "无" : "None")],
     ];
     if (info.flac_md5) cards.push(["FLAC MD5", info.flac_md5.slice(0, 12) + "…"]);
     for (const [k, v] of cards) {
@@ -747,12 +776,12 @@
         points: f.spectrum_points || [],
         nyquist: f.nyquist_hz || 22050,
       };
-      $("spec-readout").textContent = "Hover chart";
+      $("spec-readout").textContent = lang === "zh" ? "移动指针查看频率" : "Hover chart";
       drawSpectrumCanvas(currentSpectrum, null);
     } else {
       fWrap.classList.add("hidden");
       currentSpectrum = null;
-      $("spec-readout").textContent = "Hover chart";
+      $("spec-readout").textContent = lang === "zh" ? "移动指针查看频率" : "Hover chart";
     }
 
     // Tags
@@ -760,11 +789,11 @@
     tagsGrid.textContent = "";
     const tags = d.tags || {};
     const tagPairs = [
-      ["Title", tags.title || "—"],
-      ["Artist", tags.artist || "—"],
-      ["Album", tags.album || "—"],
-      ["AlbumArtist", tags.album_artist || "—"],
-      ["ReplayGain", tags.has_rg ? "Present" : "Missing"],
+      [lang === "zh" ? "曲名" : "Title", tags.title || "—"],
+      [lang === "zh" ? "艺术家" : "Artist", tags.artist || "—"],
+      [lang === "zh" ? "专辑" : "Album", tags.album || "—"],
+      [lang === "zh" ? "专辑艺术家" : "AlbumArtist", tags.album_artist || "—"],
+      ["ReplayGain", tags.has_rg ? (lang === "zh" ? "已有" : "Present") : (lang === "zh" ? "缺失" : "Missing")],
     ];
     for (const [k, v] of tagPairs) {
       const box = document.createElement("div");
@@ -1024,12 +1053,14 @@
   canvas.addEventListener("mouseleave", () => {
     if (!currentSpectrum) return;
     drawSpectrumCanvas(currentSpectrum, null);
-    $("spec-readout").textContent = "Hover chart";
+    $("spec-readout").textContent = lang === "zh" ? "移动指针查看频率" : "Hover chart";
   });
   window.addEventListener("resize", () => {
     if (currentSpectrum) drawSpectrumCanvas(currentSpectrum, null);
   });
 
+  $("opt-spectral").addEventListener("change", updateTools);
+  $("opt-md5").addEventListener("change", updateTools);
   applyI18n();
   loadHealth();
 })();

@@ -16,3 +16,5 @@ report.html
 report.json
 .DS_Store
 Thumbs.db
+
+/SonicAudit.spec

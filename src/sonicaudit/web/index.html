@@ -5,24 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="sa-token" content="__SONICAUDIT_TOKEN__">
   <title>SonicAudit · 音乐库体检</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-          <path d="M4 13v6m6-11v16M16 3v26m6-20v14m6-10v6" />
-        </svg>
+        <img class="brand-mark" src="/icon.svg" width="36" height="36" alt="">
         <span class="brand-name">SonicAudit</span>
-        <span id="version-badge" class="chip mono">v0.3.1</span>
+        <span id="version-badge" class="chip mono">v0.3.2</span>
 
       </div>
       <nav class="tabs" aria-label="SonicAudit">
         <button class="tab active" data-tab="audit" data-i18n="tab_audit">曲库体检</button>
         <button class="tab" data-tab="inspect" data-i18n="tab_inspect">单曲频谱透视</button>
       </nav>
-      <button id="lang-toggle" class="btn btn-ghost btn-sm mono" title="Switch language">EN</button>
+      <div class="utilities">
+        <span class="server-light" id="server-light" role="status"></span>
+        <button id="lang-toggle" class="btn btn-ghost btn-sm mono" title="Switch language">EN</button>
+      </div>
     </div>
   </header>
 
@@ -52,7 +54,7 @@
       <div class="panel control-panel">
         <label class="field-label" for="dir-input" data-i18n="folder">音乐文件夹</label>
         <div class="input-row">
-          <input id="dir-input" class="input mono" type="text" placeholder="E:\Music  或  /path/to/Music">
+          <input dir="auto" id="dir-input" class="input mono" type="text" placeholder="E:\Music  或  /path/to/Music">
           <button id="btn-pick-folder" class="btn btn-secondary" data-i18n="btn_browse">浏览目录</button>
           <button id="btn-start-scan" class="btn btn-primary" data-i18n="btn_scan">开始体检</button>
           <button id="btn-cancel-scan" class="btn btn-danger hidden" data-i18n="btn_cancel">取消扫描</button>
@@ -70,6 +72,7 @@
             <span><strong data-i18n="opt_md5"></strong><small data-i18n="md5_desc"></small></span>
           </label>
         </div>
+        <div class="alert alert-warn hidden" role="status" id="tool-notice"></div>
         <details>
           <summary data-i18n="advanced"></summary>
           <div class="options-row">
@@ -201,7 +204,7 @@
       <div class="panel control-panel">
         <label class="field-label" for="file-input" data-i18n="track"></label>
         <div class="input-row">
-          <input id="file-input" class="input mono" type="text" placeholder="E:\Music\track.flac">
+          <input dir="auto" id="file-input" class="input mono" type="text" placeholder="E:\Music\track.flac">
           <button id="btn-pick-file" class="btn btn-secondary" data-i18n="btn_pick_file">选择音频</button>
           <button id="btn-inspect-file" class="btn btn-primary" data-i18n="btn_inspect">深度透视</button>
         </div>

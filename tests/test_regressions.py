@@ -141,3 +141,18 @@ def test_verification_failures_are_distinct(monkeypatch, tool: str) -> None:
 	]:
 		run.return_value = subprocess.CompletedProcess([tool], 1, "", message)
 		assert verify("test.flac")[0] == code
+
+
+@pytest.mark.parametrize("frozen", [True, False])
+def test_picker_uses_the_correct_child_entrypoint(monkeypatch, frozen: bool) -> None:
+	import sys
+
+	from sonicaudit import service
+
+	monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+	child = Mock(return_value=subprocess.CompletedProcess([], 0, "D:/音乐", ""))
+	monkeypatch.setattr(service.subprocess, "run", child)
+	assert service.pick_native_path() == "D:/音乐"
+	args = ["--native-picker"] if frozen else ["-m", "sonicaudit.picker"]
+	assert child.call_args.args[0] == [sys.executable, *args, "folder"]
+	assert child.call_args.kwargs["encoding"] == "utf-8"

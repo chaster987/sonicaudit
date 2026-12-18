@@ -241,23 +241,13 @@ def pick_native_path(*, mode: str = "folder") -> str | None:
 	if not _PICKER_LOCK.acquire(blocking=False):
 		return None
 	try:
-		if mode == "file":
-			script = (
-				"import tkinter as tk; from tkinter import filedialog; "
-				"r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
-				"p = filedialog.askopenfilename(title='Select Audio File'); "
-				"r.destroy(); print(p or '', end='')"
-			)
+		if getattr(sys, "frozen", False):
+			command = [sys.executable, "--native-picker", mode]
 		else:
-			script = (
-				"import tkinter as tk; from tkinter import filedialog; "
-				"r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
-				"p = filedialog.askdirectory(title='Select Music Library Folder'); "
-				"r.destroy(); print(p or '', end='')"
-			)
+			command = [sys.executable, "-m", "sonicaudit.picker", mode]
 		try:
 			proc = subprocess.run(
-				[sys.executable, "-c", script],
+				command,
 				capture_output=True,
 				encoding="utf-8",
 				errors="replace",
@@ -268,7 +258,7 @@ def pick_native_path(*, mode: str = "folder") -> str | None:
 			return None
 		if proc.returncode != 0:
 			return None
-		chosen = proc.stdout.strip()
+		chosen = proc.stdout
 		return chosen or None
 	finally:
 		_PICKER_LOCK.release()
