@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import threading
 from collections import defaultdict
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -19,7 +20,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
-from sonicaudit.forensics import analyze_audio_forensics, verify_flac_integrity
+from sonicaudit.forensics import LOSSLESS_FORMATS, analyze_audio_forensics, verify_flac_integrity
 from sonicaudit.magic import (
 	AUDIO_EXTENSIONS,
 	detect_audio_format,
@@ -57,6 +58,24 @@ SEVERITY_ORDER: dict[Severity, int] = {
 }
 
 
+@dataclass(frozen=True)
+class SourceStamp:
+	device: int
+	inode: int
+	size: int
+	mtime: int
+	ctime: int
+	digest: bytes | None
+
+	@classmethod
+	def capture(cls, stat: os.stat_result, raw: bytes | None = None) -> SourceStamp:
+		# CUE conversion rewrites content. Renames only need identity and format checks.
+		return cls(
+			stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns,
+			hashlib.sha256(raw).digest() if raw is not None else None,
+		)
+
+
 @dataclass
 class Finding:
 	code: str
@@ -65,9 +84,11 @@ class Finding:
 	message: str
 	fix_hint: str = ""
 	fix_action: dict[str, Any] | None = None
+	source_stamp: SourceStamp | None = field(default=None, repr=False)
 
 	def to_dict(self) -> dict[str, Any]:
 		data = asdict(self)
+		data.pop("source_stamp")
 		data["severity"] = self.severity.value
 		return data
 
@@ -321,6 +342,7 @@ def _detect_cue_encoding(raw: bytes) -> tuple[str | None, str, bool]:
 def _audit_cue_file(cue_path: Path, dir_entries: list[str]) -> list[Finding]:
 	findings: list[Finding] = []
 	try:
+		stat = cue_path.stat()
 		raw = cue_path.read_bytes()
 	except OSError as exc:
 		findings.append(
@@ -349,6 +371,7 @@ def _audit_cue_file(cue_path: Path, dir_entries: list[str]) -> list[Finding]:
 				message=f"CUE sheet uses non-UTF-8 encoding ({legacy_enc}); may cause mojibake.",
 				fix_hint=fix_hint,
 				fix_action=fix_action,
+				source_stamp=SourceStamp.capture(stat, raw) if confident else None,
 			)
 		)
 
@@ -395,6 +418,15 @@ def _append_forensic_findings(
 		bits_per_sample=bits_per_sample,
 		duration=duration,
 	)
+	if detected_format not in LOSSLESS_FORMATS:
+		return
+	if res is None or not res.spectral_evaluated:
+		message = (
+			"Spectral analysis unavailable. Check the decoder and ffmpeg installation."
+			if res is None and sample_rate >= 44100 and duration >= 3
+			else "Insufficient audio for spectral analysis."
+		)
+		findings.append(Finding("I006", Severity.INFO, str(filepath), message))
 	if res is None:
 		return
 	if res.is_lossy_transcode:
@@ -456,7 +488,8 @@ def _audit_audio_file(
 	ext = filepath.suffix.lstrip(".").lower()
 
 	try:
-		size = filepath.stat().st_size
+		stat = filepath.stat()
+		size = stat.st_size
 	except OSError as exc:
 		findings.append(
 			Finding(
@@ -507,6 +540,7 @@ def _audit_audio_file(
 				path=str(filepath),
 				message=f"Extension is '.{ext}' but file header is {detected}.",
 				fix_hint=f"Run with --fix to rename to '*{target_ext}'.",
+				source_stamp=SourceStamp.capture(stat),
 				fix_action={"type": "rename_ext", "target_ext": target_ext},
 			)
 		)
@@ -680,13 +714,22 @@ def audit_directory(
 	audio_tasks: list[tuple[Path, Path, bool]] = []
 	cue_tasks: list[tuple[Path, list[str]]] = []
 
+	def cancelled() -> bool:
+		return cancel_event is not None and cancel_event.is_set()
+
+	if cancelled():
+		return report
 	for dirpath_str, dirnames, filenames in os.walk(root_path):
+		if cancelled():
+			return report
 		dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
 		filenames = sorted(filenames)
 		dirpath = Path(dirpath_str)
 		has_folder_art = _has_folder_artwork(dirpath, filenames)
 
 		for name in filenames:
+			if cancelled():
+				return report
 			if name.startswith("._"):
 				continue
 			filepath = dirpath / name
@@ -699,11 +742,11 @@ def audit_directory(
 			if ext in AUDIO_EXTENSIONS:
 				audio_tasks.append((filepath, dirpath, has_folder_art))
 
-	report.cue_files_scanned = len(cue_tasks)
-	report.audio_files_scanned = len(audio_tasks)
-
 	for cue_path, dir_filenames in cue_tasks:
+		if cancelled():
+			break
 		all_findings.extend(_audit_cue_file(cue_path, dir_filenames))
+		report.cue_files_scanned += 1
 
 	total_audio = len(audio_tasks)
 	effective_workers = opts.workers if opts.workers > 0 else min(8, os.cpu_count() or 4)
@@ -733,46 +776,41 @@ def audit_directory(
 			)
 		]
 
-	if effective_workers <= 1 or total_audio <= 1:
-		for filepath, dirpath, has_folder_art in audio_tasks:
-			if cancel_event is not None and cancel_event.is_set():
-				break
-			try:
-				file_findings, album_entry = _audit_audio_file(
-					filepath, dirpath, has_folder_art, opts, max_art_bytes
-				)
-			except Exception as exc:
-				file_findings, album_entry = _unexpected_error_finding(filepath, exc), None
-			_record(file_findings, album_entry)
-	else:
-		pool = ThreadPoolExecutor(max_workers=effective_workers)
-		aborted = False
+	def audit_one(task: tuple[Path, Path, bool]):
+		if cancelled():
+			return [], None
 		try:
-			future_to_path = {
-				pool.submit(
-					_audit_audio_file, filepath, dirpath, has_folder_art, opts, max_art_bytes
-				): filepath
-				for filepath, dirpath, has_folder_art in audio_tasks
-			}
-			for fut in as_completed(future_to_path):
-				if cancel_event is not None and cancel_event.is_set():
-					aborted = True
-					pool.shutdown(wait=False, cancel_futures=True)
-					break
-				filepath = future_to_path[fut]
-				try:
-					file_findings, album_entry = fut.result()
-				except Exception as exc:
-					file_findings, album_entry = _unexpected_error_finding(filepath, exc), None
-				_record(file_findings, album_entry)
-		except BaseException:
-			aborted = True
-			pool.shutdown(wait=False, cancel_futures=True)
-			raise
-		finally:
-			if not aborted:
-				pool.shutdown(wait=True)
+			return _audit_audio_file(*task, opts, max_art_bytes)
+		except Exception as exc:
+			return _unexpected_error_finding(task[0], exc), None
 
+	if effective_workers <= 1 or total_audio <= 1:
+		for task in audio_tasks:
+			if cancelled():
+				break
+			_record(*audit_one(task))
+	elif not cancelled():
+		pool = ThreadPoolExecutor(max_workers=effective_workers)
+		pending = set()
+		tasks = iter(audio_tasks)
+		try:
+			while not cancelled():
+				while len(pending) < 2 * effective_workers and not cancelled():
+					task = next(tasks, None)
+					if task is None:
+						break
+					pending.add(pool.submit(audit_one, task))
+				if not pending:
+					break
+				ready, pending = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
+				for future in ready:
+					if cancelled():
+						break
+					_record(*future.result())
+		finally:
+			pool.shutdown(wait=False, cancel_futures=True)
+
+	report.audio_files_scanned = done
 	# Album-folder consistency checks (W102), scoped per (folder, album) to avoid singles folders
 	for (dirpath, _album_key), artists in sorted(album_artists_by_album.items()):
 		if track_count_by_album[(dirpath, _album_key)] >= 2 and len(artists) > 1:

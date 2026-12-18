@@ -20,6 +20,11 @@ ruff check src tests
 pytest
 ```
 
+The optional browser regression needs Node.js, Playwright and Chromium. Start
+`sonicaudit ui --no-browser` and run `node tests/ui.cjs` from the project root.
+Pass the local server URL as the first argument if its port changed. Set
+`CHROMIUM_PATH` to use a system Chromium installation.
+
 ## Guidelines
 - Keep runtime dependencies minimal (core scanning should require only Python stdlib + `mutagen`).
 - Every new check code or format signature should include automated unit tests using synthetic or generated fixtures.

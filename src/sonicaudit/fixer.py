@@ -8,7 +8,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from sonicaudit.checks import AuditReport, Finding
+from sonicaudit.checks import AuditReport, Finding, SourceStamp
+from sonicaudit.magic import detect_audio_format, preferred_extension
 
 
 @dataclass
@@ -17,6 +18,10 @@ class FixResult:
 	path: str
 	status: str  # "applied" | "dry_run" | "skipped" | "failed"
 	detail: str
+
+
+def _stale(finding: Finding) -> FixResult:
+	return FixResult(finding.code, finding.path, "skipped", "File changed. Re-scan before fixing.")
 
 
 def _fix_rename_ext(finding: Finding, *, dry_run: bool) -> FixResult:
@@ -31,7 +36,14 @@ def _fix_rename_ext(finding: Finding, *, dry_run: bool) -> FixResult:
 		return FixResult(finding.code, finding.path, "skipped", "Source file no longer exists.")
 
 	try:
+		fmt = detect_audio_format(src)
+		if not fmt or preferred_extension(fmt) != target_ext:
+			return _stale(finding)
+		if SourceStamp.capture(src.stat()) != finding.source_stamp:
+			return _stale(finding)
 		dst = src.with_suffix(target_ext)
+	except OSError:
+		return _stale(finding)
 	except ValueError as exc:
 		return FixResult(finding.code, finding.path, "skipped", f"Invalid target suffix: {exc}")
 	if dst == src:
@@ -69,6 +81,8 @@ def _fix_convert_cue_utf8(finding: Finding, *, dry_run: bool) -> FixResult:
 
 	try:
 		raw = src.read_bytes()
+		if SourceStamp.capture(src.stat(), raw) != finding.source_stamp:
+			return _stale(finding)
 		decoded = raw.decode(encoding)
 	except (OSError, UnicodeDecodeError, LookupError) as exc:
 		return FixResult(finding.code, finding.path, "failed", f"Could not decode CUE: {exc}")
@@ -88,6 +102,9 @@ def _fix_convert_cue_utf8(finding: Finding, *, dry_run: bool) -> FixResult:
 		with os.fdopen(fd, "wb") as handle:
 			handle.write(decoded.encode("utf-8"))
 		shutil.copymode(src, tmp_path)
+		if src.is_symlink() or SourceStamp.capture(src.stat(), raw) != finding.source_stamp:
+			tmp_path.unlink()
+			return _stale(finding)
 		tmp_path.replace(src)
 	except OSError as exc:
 		if tmp_path is not None:

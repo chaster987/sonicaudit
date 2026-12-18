@@ -8,12 +8,12 @@
   const I18N = {
     zh: {
       tab_audit: "曲库体检",
-      tab_inspect: "单曲频谱透视",
+      tab_inspect: "单曲分析",
       btn_browse: "浏览目录",
       btn_scan: "开始体检",
       btn_cancel: "取消扫描",
-      opt_spectral: "频谱法医（假无损 / 假 Hi-Res / 假 24-bit）",
-      opt_md5: "FLAC MD5 校验",
+      opt_spectral: "分析音质",
+      opt_md5: "校验 FLAC 完整性",
       opt_rg: "ReplayGain",
       opt_art: "封面体积",
       opt_cue: "CUE 编码/断链",
@@ -21,15 +21,15 @@
       health_score: "健康分",
       kpi_audio: "音频文件",
       kpi_cue: "CUE 列表",
-      kpi_err: "错误 Errors",
-      kpi_warn: "警告 Warnings",
-      kpi_info: "提示 Info",
-      btn_fix_preview: "安全修复预览",
+      kpi_err: "错误",
+      kpi_warn: "警告",
+      kpi_info: "提示",
+      btn_fix_preview: "预览修复",
       btn_export_html: "导出 HTML",
       btn_export_json: "导出 JSON",
-      fix_title: "安全自动修复预览（绝不覆盖已有文件）",
-      fix_sub: "仅执行高置信度的错后缀重命名（W001）与旧编码 CUE 转 UTF-8（W302）。",
-      btn_apply_fixes: "确认执行安全修复",
+      fix_title: "确认以下文件变更",
+      fix_sub: "仅修改下列可执行项。文件已变化或目标已存在时会跳过。",
+      btn_apply_fixes: "应用修复",
       filter_all: "全部",
       filter_err: "错误",
       filter_warn: "警告",
@@ -40,27 +40,37 @@
       col_msg: "详情与建议",
       col_act: "操作",
       btn_more: "加载更多",
-      welcome_title: "选择你的本地音乐目录，开始 Hi-Fi 法医级体检",
-      welcome_desc: "自动识别假无损、假 Hi-Res 升频、假 24-bit 零填充、QQ/网易云加密伪装容器、错后缀音轨与乱码 CUE——纯本地运行，绝不上传任何音频文件。",
+      welcome_title: "给音乐库做一次体检",
+      welcome_desc: "本地检查格式、标签、封面和 CUE。扫描不会改动文件。",
       btn_pick_file: "选择音频",
-      btn_inspect: "深度透视",
+      btn_inspect: "分析单曲",
       inspect_loading: "正在解码采样片段并计算 FFT 频谱…",
-      spec_title: "平均功率频谱曲线（FFT Forensic Spectrum）",
+      spec_title: "平均功率频谱",
       spec_legend: "虚线标记：16 kHz (MP3 128k) · 20 kHz (MP3 320k) · 22.05 kHz (CD Nyquist)",
       tags_title: "元数据标签",
       inspect_btn: "频谱",
-      empty_ok: "全部检查通过 — 曲库非常健康！",
+      empty_ok: "本次检查未发现问题。",
       no_match: "没有符合当前筛选条件的结果。",
       all_codes: "全部代码",
+      folder: "音乐文件夹",
+      track: "选择一首歌，查看音频信息和频谱",
+      advanced: "更多设置",
+      spectral_desc: "抽样检查可疑转码、升频、位深和削波。",
+      md5_desc: "完整解码并核对 MD5，大型曲库耗时较长。",
+      cancelled: "扫描已取消，仅显示部分结果。",
+      no_files: "没有找到支持的音频或 CUE 文件。",
+      insufficient: "数据不足",
+      unavailable: "无法解码采样片段，请检查文件或 FFmpeg。",
+      finished: "修复处理结束，请重新扫描以更新结果。",
     },
     en: {
       tab_audit: "Library Audit",
-      tab_inspect: "Spectrum Inspector",
+      tab_inspect: "Track inspector",
       btn_browse: "Browse",
       btn_scan: "Start Audit",
       btn_cancel: "Cancel",
-      opt_spectral: "Lossless Forensics (Fake Lossless / Hi-Res / 24-bit)",
-      opt_md5: "FLAC MD5 Verify",
+      opt_spectral: "Analyze audio quality",
+      opt_md5: "Verify FLAC integrity",
       opt_rg: "ReplayGain",
       opt_art: "Artwork Size",
       opt_cue: "CUE Sheets",
@@ -71,12 +81,12 @@
       kpi_err: "Errors",
       kpi_warn: "Warnings",
       kpi_info: "Info",
-      btn_fix_preview: "Fix Preview",
+      btn_fix_preview: "Preview fixes",
       btn_export_html: "Export HTML",
       btn_export_json: "Export JSON",
-      fix_title: "Safe Autofix Preview (Never Overwrites Existing Files)",
-      fix_sub: "Only performs high-confidence extension renames (W001) and legacy CUE UTF-8 conversions (W302).",
-      btn_apply_fixes: "Apply Safe Fixes",
+      fix_title: "Review file changes",
+      fix_sub: "Only eligible items below will change. Modified sources and existing destinations are skipped.",
+      btn_apply_fixes: "Apply fixes",
       filter_all: "All",
       filter_err: "Errors",
       filter_warn: "Warnings",
@@ -87,24 +97,47 @@
       col_msg: "Message & Hint",
       col_act: "Action",
       btn_more: "Load More",
-      welcome_title: "Choose a local music folder to start a Hi-Fi forensic audit",
-      welcome_desc: "Detects fake lossless, upsampled Hi-Res, fake 24-bit zero-padding, disguised streaming DRM, wrong extensions, and mojibake CUE sheets — 100% local.",
+      welcome_title: "Check your music library",
+      welcome_desc: "Choose a folder to check formats, tags, artwork and CUE sheets. Scans run locally and leave files unchanged.",
       btn_pick_file: "Choose File",
       btn_inspect: "Inspect",
       inspect_loading: "Decoding PCM slices and computing FFT spectrum…",
-      spec_title: "Average Power Spectrum (FFT Forensic Spectrum)",
+      spec_title: "Average power spectrum",
       spec_legend: "Dashed markers: 16 kHz (MP3 128k) · 20 kHz (MP3 320k) · 22.05 kHz (CD Nyquist)",
       tags_title: "Metadata Tags",
       inspect_btn: "Spectrum",
-      empty_ok: "All checks passed — library looks healthy!",
+      empty_ok: "No findings for the selected checks.",
       no_match: "No findings match the current filter.",
       all_codes: "All Codes",
+      folder: "Music folder",
+      track: "Choose a track to inspect its details and spectrum",
+      advanced: "More settings",
+      spectral_desc: "Sample tracks for signs of transcoding, upsampling, padding and clipping.",
+      md5_desc: "Decode entire tracks and check MD5. Large libraries take longer.",
+      cancelled: "Scan cancelled. Results are partial.",
+      no_files: "No supported audio or CUE files found.",
+      insufficient: "Insufficient data",
+      unavailable: "Unable to decode samples. Check the file or FFmpeg.",
+      finished: "Fixes processed. Scan again to refresh results.",
     },
+  };
+
+  const findingTitles = {
+    E001: "文件为空", E002: "无法读取音频", E003: "FLAC 解码或校验失败",
+    E004: "可能是加密文件或其他格式", E301: "CUE 引用的文件不存在",
+    W001: "扩展名与音频格式不符", W002: "音频时长为零", W003: "WAV 元数据格式异常",
+    W101: "缺少歌曲信息", W102: "同一专辑的艺术家信息不一致",
+    W201: "内嵌封面过大", W302: "CUE 编码可能导致乱码",
+    W401: "疑似有损转码", W402: "疑似升频", W403: "疑似 24 位补零", W404: "发现严重削波",
+    I003: "文件未提供 MD5", I004: "校验超时，可稍后重试", I005: "未能完成校验",
+    I006: "频谱分析未得出结论", I101: "未找到音量增益标签", I201: "未找到专辑封面",
   };
 
   let lang = (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
   let currentJob = null;
   let activeJobId = null;
+  let previewJobId = null;
+  let previewSeq = 0;
   let pollTimer = null;
   let hideProgressTimer = null;
   let inspectSeq = 0;
@@ -121,6 +154,8 @@
   }
 
   function applyI18n() {
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    document.title = "SonicAudit · " + t("tab_audit");
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = t(el.dataset.i18n);
     });
@@ -196,10 +231,15 @@
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     if (hideProgressTimer) { clearTimeout(hideProgressTimer); hideProgressTimer = null; }
     showError("scan-error", "");
-    $("fix-drawer").classList.add("hidden");
+    closePreview();
+    currentJob = null;
+    activeJobId = null;
+    $("audit-results").classList.add("hidden");
     $("audit-welcome").classList.add("hidden");
     $("btn-start-scan").disabled = true;
     $("btn-cancel-scan").classList.remove("hidden");
+    $("btn-cancel-scan").disabled = true;
+    $("progress-elapsed").textContent = "0.0s";
     $("scan-progress").classList.remove("hidden");
     $("progress-bar").style.width = "4%";
     $("progress-label").textContent = lang === "zh" ? "正在发现音频文件…" : "Discovering audio files…";
@@ -217,6 +257,7 @@
           workers: Number($("opt-workers").value) || 0,
         }),
       });
+      $("btn-cancel-scan").disabled = false;
       currentJob = job;
       activeJobId = job.job_id;
       pollJob(job.job_id);
@@ -224,6 +265,7 @@
       $("btn-start-scan").disabled = false;
       $("btn-cancel-scan").classList.add("hidden");
       $("scan-progress").classList.add("hidden");
+      $("audit-welcome").classList.remove("hidden");
       showError("scan-error", err.message);
     }
   }
@@ -282,8 +324,11 @@
 
   function renderAuditDashboard(job) {
     $("audit-results").classList.remove("hidden");
-    const score = job.health_score ?? 100;
-    $("score-num").textContent = String(score);
+    const partial = job.status === "cancelled";
+    const empty = !job.audio_files_scanned && !job.cue_files_scanned;
+    $("result-note").textContent = [partial ? t("cancelled") : empty ? t("no_files") : "", job.directory].filter(Boolean).join(" · ");
+    const score = partial || empty ? 0 : job.health_score;
+    $("score-num").textContent = partial || empty ? "—" : String(score);
     const arc = $("gauge-arc");
     const circ = 314.16;
     arc.style.strokeDashoffset = String(circ * (1 - score / 100));
@@ -363,7 +408,7 @@
       if (sevFilter !== "all" && f.severity !== sevFilter) return false;
       if (codeFilter !== "all" && f.code !== codeFilter) return false;
       if (q) {
-        const hay = `${f.code} ${f.rel_path || f.path} ${f.message} ${f.fix_hint || ""}`.toLowerCase();
+        const hay = `${f.code} ${findingTitles[f.code] || ""} ${f.rel_path || f.path} ${f.message} ${f.fix_hint || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -376,7 +421,9 @@
       td.className = findings.length === 0 ? "c-ok" : "muted";
       td.style.textAlign = "center";
       td.style.padding = "26px";
-      td.textContent = findings.length === 0 ? t("empty_ok") : t("no_match");
+      td.textContent = findings.length ? t("no_match")
+        : currentJob.status === "cancelled" ? t("cancelled")
+        : currentJob.audio_files_scanned || currentJob.cue_files_scanned ? t("empty_ok") : t("no_files");
       tr.appendChild(td);
       tbody.appendChild(tr);
       $("table-footer").classList.add("hidden");
@@ -391,7 +438,7 @@
       const tdSev = document.createElement("td");
       const badge = document.createElement("span");
       badge.className = `badge ${f.severity}`;
-      badge.textContent = f.severity.toUpperCase();
+      badge.textContent = t({ error: "filter_err", warning: "filter_warn", info: "filter_info" }[f.severity]);
       tdSev.appendChild(badge);
 
       const tdCode = document.createElement("td");
@@ -403,14 +450,22 @@
       tdPath.textContent = f.rel_path || f.path;
 
       const tdMsg = document.createElement("td");
+      let description = tdMsg;
+      if (lang === "zh" && findingTitles[f.code]) {
+        description = document.createElement("details");
+        const title = document.createElement("summary");
+        title.textContent = findingTitles[f.code];
+        description.appendChild(title);
+        tdMsg.appendChild(description);
+      }
       const msgDiv = document.createElement("div");
       msgDiv.textContent = f.message;
-      tdMsg.appendChild(msgDiv);
+      description.appendChild(msgDiv);
       if (f.fix_hint) {
         const hint = document.createElement("div");
         hint.className = "hint";
         hint.textContent = f.fix_hint;
-        tdMsg.appendChild(hint);
+        description.appendChild(hint);
       }
 
       const tdAct = document.createElement("td");
@@ -438,10 +493,22 @@
   }
 
   // ---- Safe Fixes Drawer ----
+  function closePreview() {
+    previewSeq++;
+    previewJobId = null;
+    $("btn-apply-fixes").disabled = true;
+    $("fix-drawer").classList.add("hidden");
+  }
+
   async function openFixPreview() {
-    if (!currentJob) return;
+    if (currentJob?.status !== "completed" || currentJob.fixes_applied) return;
+    closePreview();
+    const request = previewSeq;
+    const jobId = currentJob.job_id;
     try {
-      const data = await api(`/api/scans/${encodeURIComponent(currentJob.job_id)}/fixes`);
+      const data = await api(`/api/scans/${encodeURIComponent(jobId)}/fixes`);
+      if (request !== previewSeq || jobId !== activeJobId) return;
+      previewJobId = jobId;
       const list = $("fix-list");
       list.textContent = "";
       for (const item of data.fixes || []) {
@@ -456,7 +523,10 @@
 
         const detail = document.createElement("span");
         detail.className = "mono small";
-        detail.textContent = item.detail;
+        const action = lang === "zh" && item.status === "dry_run"
+          ? (item.code === "W302" ? "转换为 UTF-8" : "重命名为 " + item.target_name)
+          : item.detail;
+        detail.textContent = item.path + " · " + action;
 
         head.append(b, detail);
         card.appendChild(head);
@@ -469,18 +539,26 @@
         }
         list.appendChild(card);
       }
-      $("btn-apply-fixes").disabled = false;
+      const count = data.fixes.filter(item => item.status === "dry_run").length;
+      $("btn-apply-fixes").classList.remove("hidden");
+      $("btn-apply-fixes").disabled = !count;
+      $("btn-apply-fixes").textContent = t("btn_apply_fixes") + " (" + count + ")";
       $("fix-drawer").classList.remove("hidden");
+      $("fix-drawer").scrollIntoView({ block: "nearest" });
     } catch (err) {
-      showError("scan-error", err.message);
+      if (request === previewSeq) showError("scan-error", err.message);
     }
   }
 
   async function applyFixesNow() {
-    if (!currentJob) return;
+    const jobId = previewJobId;
+    if (!jobId || jobId !== currentJob?.job_id || $("btn-apply-fixes").disabled) return;
+    $("btn-start-scan").disabled = true;
+    $("btn-fix-preview").disabled = true;
+    $("btn-close-fix").disabled = true;
     $("btn-apply-fixes").disabled = true;
     try {
-      const data = await api(`/api/scans/${encodeURIComponent(currentJob.job_id)}/fixes/apply`, {
+      const data = await api(`/api/scans/${encodeURIComponent(jobId)}/fixes/apply`, {
         method: "POST",
         body: "{}",
       });
@@ -496,16 +574,23 @@
         b.textContent = r.status.toUpperCase();
         const d = document.createElement("span");
         d.className = "mono small";
-        d.textContent = r.detail;
+        d.textContent = r.path + " · " + r.detail;
         head.append(b, d);
         card.appendChild(head);
         list.appendChild(card);
       }
+      previewJobId = null;
+      $("result-note").textContent = t("finished");
       currentJob.fixes_applied = true;
+      $("btn-apply-fixes").classList.add("hidden");
       $("btn-fix-preview").classList.add("hidden");
     } catch (err) {
-      $("btn-apply-fixes").disabled = false;
+      closePreview();
       showError("scan-error", err.message);
+    } finally {
+      $("btn-start-scan").disabled = false;
+      $("btn-fix-preview").disabled = false;
+      $("btn-close-fix").disabled = false;
     }
   }
 
@@ -573,6 +658,7 @@
 
     const alertEl = $("insp-alert");
     alertEl.className = "alert hidden";
+    alertEl.textContent = "";
     if (d.non_audio) {
       alertEl.className = "alert alert-error";
       alertEl.textContent = `${d.non_audio.kind}: ${d.non_audio.description}`;
@@ -584,6 +670,11 @@
       alertEl.textContent = `W003: Valid WAV PCM stream, malformed metadata chunk (${d.wav_fallback_warning})`;
     }
 
+    if (!d.forensics && ["insufficient", "unavailable"].includes(d.analysis_status)) {
+      alertEl.classList.remove("hidden");
+      alertEl.classList.add("alert-warn");
+      alertEl.textContent = [alertEl.textContent, t(d.analysis_status)].filter(Boolean).join(" · ");
+    }
     const info = d.audio_info || {};
     const tele = $("insp-telemetry");
     tele.textContent = "";
@@ -616,31 +707,23 @@
       const f = d.forensics;
       const vGrid = $("insp-verdicts");
       vGrid.textContent = "";
+      const zh = lang === "zh";
+      function verdict(title, applicable, evaluated, suspected, detail, normal) {
+        if (!applicable) return [title, "N/A", "", zh ? "此格式不适用。" : "Not applicable to this format."];
+        if (!evaluated) return [title, t("insufficient"), "", zh ? "采样片段缺少有效信号，无法判断。" : "Too little usable signal in the samples."];
+        return suspected
+          ? [title, zh ? "可疑" : "Suspected", "warn", detail]
+          : [title, zh ? "未发现异常" : "No flag", "ok", normal];
+      }
+      const runs = zh ? `采样片段中有 ${f.clipped_runs} 处连续满幅信号。` : `${f.clipped_runs} full-scale runs in sampled audio.`;
       const verdicts = [
-        [
-          lang === "zh" ? "假无损检测 (W401)" : "Lossy Transcode (W401)",
-          f.is_lossy_transcode ? "SUSPECTED" : "PASS",
-          f.is_lossy_transcode ? "warn" : "ok",
-          f.transcode_detail || (lang === "zh" ? "未发现 16/20 kHz 悬崖式切频。" : "No sharp 16/20 kHz brickwall cutoff detected."),
-        ],
-        [
-          lang === "zh" ? "假 Hi-Res 升频 (W402)" : "Upsampled Hi-Res (W402)",
-          info.sample_rate < 88200 ? "N/A" : f.is_upsampled_hires ? "SUSPECTED" : "PASS",
-          f.is_upsampled_hires ? "warn" : info.sample_rate >= 88200 ? "ok" : "",
-          f.upsample_detail || (info.sample_rate < 88200 ? "CD/48 kHz sample rate." : (lang === "zh" ? "22.05 kHz 以上存在有效高频能量。" : "Ultrasonic band contains real energy.")),
-        ],
-        [
-          lang === "zh" ? "真假 24-bit (W403)" : "24-bit Depth (W403)",
-          info.bits_per_sample !== 24 ? "N/A" : f.is_fake_24bit ? "FAKE 24-BIT" : "TRUE 24-BIT",
-          f.is_fake_24bit ? "warn" : info.bits_per_sample === 24 ? "ok" : "",
-          f.fake_24bit_detail || (info.bits_per_sample !== 24 ? `${info.bits_per_sample || "--"}-bit stream.` : (lang === "zh" ? "低 8 位包含真实音频细节。" : "Lower 8 bits carry genuine audio detail.")),
-        ],
-        [
-          lang === "zh" ? "数字削波 (W404)" : "Digital Clipping (W404)",
-          f.clipped_runs >= 20 ? `${f.clipped_runs} RUNS` : "CLEAN",
-          f.clipped_runs >= 20 ? "warn" : "ok",
-          lang === "zh" ? `采样片段中检出 ${f.clipped_runs} 处连续满幅削波。` : `${f.clipped_runs} clipped full-scale runs in sampled slices.`,
-        ],
+        verdict(zh ? "有损转码" : "Transcoding", true, f.spectral_evaluated, f.is_lossy_transcode,
+          f.transcode_detail, zh ? "未检测到典型的高频截断。" : "No typical sharp cutoff detected."),
+        verdict(zh ? "升频" : "Upsampling", info.sample_rate >= 88200, f.spectral_evaluated, f.is_upsampled_hires,
+          f.upsample_detail, zh ? "未检测到典型升频特征。" : "No typical upsampling pattern detected."),
+        verdict(zh ? "24 位补零" : "24-bit padding", info.bits_per_sample === 24, f.depth_evaluated, f.is_fake_24bit,
+          f.fake_24bit_detail, zh ? "未检测到明显补零，无法据此确认原始位深。" : "No obvious zero padding. Original bit depth is unknown."),
+        verdict(zh ? "严重削波" : "Heavy clipping", true, true, f.clipped_runs >= 20, runs, runs),
       ];
       for (const [title, status, cls, desc] of verdicts) {
         const card = document.createElement("div");
@@ -715,11 +798,11 @@
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = "#080a0f";
+    ctx.fillStyle = "#100f0e";
     ctx.fillRect(0, 0, W, H);
 
     if (!spec || !spec.points || !spec.points.length) {
-      ctx.fillStyle = "#8c96ad";
+      ctx.fillStyle = "#b6b1a8";
       ctx.font = "13px ui-monospace, Consolas, monospace";
       ctx.textAlign = "center";
       ctx.fillText(lang === "zh" ? "无频谱数据（文件过短或纯静音）" : "No spectrum data available", W / 2, H / 2);
@@ -740,9 +823,9 @@
     };
 
     // Horizontal dB grid
-    ctx.strokeStyle = "#1c2233";
+    ctx.strokeStyle = "#332f28";
     ctx.lineWidth = 1;
-    ctx.fillStyle = "#7c869e";
+    ctx.fillStyle = "#b6b1a8";
     ctx.font = "11px ui-monospace, Consolas, monospace";
     for (let db = 0; db >= -120; db -= 20) {
       const y = yOf(db);
@@ -768,7 +851,7 @@
     const markers = [
       { hz: 16000, label: "16k", color: "rgba(248,113,113,0.75)" },
       { hz: 20000, label: "20k", color: "rgba(251,191,36,0.75)" },
-      { hz: 22050, label: "22.05k CD", color: "rgba(56,189,248,0.85)" },
+      { hz: 22050, label: "22.05k CD", color: "rgba(207,212,230,0.85)" },
     ];
     ctx.save();
     ctx.setLineDash([4, 4]);
@@ -788,9 +871,9 @@
     // Spectrum fill & curve
     const pts = spec.points;
     const grad = ctx.createLinearGradient(0, padT, 0, H - padB);
-    grad.addColorStop(0, "rgba(56, 189, 248, 0.42)");
-    grad.addColorStop(0.65, "rgba(245, 158, 11, 0.16)");
-    grad.addColorStop(1, "rgba(56, 189, 248, 0.02)");
+    grad.addColorStop(0, "rgba(232, 191, 118, 0.42)");
+    grad.addColorStop(0.65, "rgba(203, 150, 73, 0.16)");
+    grad.addColorStop(1, "rgba(232, 191, 118, 0.02)");
 
     ctx.beginPath();
     ctx.moveTo(xOf(pts[0][0]), H - padB);
@@ -807,7 +890,7 @@
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
-    ctx.strokeStyle = "#38bdf8";
+    ctx.strokeStyle = "#f0ca86";
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -832,7 +915,7 @@
       ctx.lineTo(nx, H - padB);
       ctx.stroke();
 
-      ctx.fillStyle = "#f59e0b";
+      ctx.fillStyle = "#fff0b9";
       ctx.beginPath();
       ctx.arc(nx, ny, 4, 0, Math.PI * 2);
       ctx.fill();
@@ -903,7 +986,7 @@
   $("file-input").addEventListener("keydown", (e) => { if (e.key === "Enter") inspectSingleFile(); });
   $("btn-inspect-file").addEventListener("click", inspectSingleFile);
   $("btn-fix-preview").addEventListener("click", openFixPreview);
-  $("btn-close-fix").addEventListener("click", () => $("fix-drawer").classList.add("hidden"));
+  $("btn-close-fix").addEventListener("click", closePreview);
   $("btn-apply-fixes").addEventListener("click", applyFixesNow);
   $("btn-export-html").addEventListener("click", () => downloadExport("html"));
   $("btn-export-json").addEventListener("click", () => downloadExport("json"));

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sonicaudit"
-version = "0.3.0"
+version = "0.3.1"
 description = "Fast, forensic health-check and safe repair CLI for lossless & Hi-Fi music libraries."
 readme = "README.md"
 license = { text = "MIT" }

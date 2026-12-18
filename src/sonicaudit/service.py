@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +58,7 @@ class ScanJob:
 	report: AuditReport | None = None
 	error: str = ""
 	fixes_applied: bool = False
+	previewed: frozenset[tuple[str, str]] | None = None
 	cancel_event: threading.Event = field(default_factory=threading.Event)
 
 	def to_dict(self, *, include_findings: bool = True) -> dict[str, Any]:
@@ -136,6 +137,7 @@ def inspect_audio_file(filepath: str | Path, *, include_spectrum: bool = True) -
 		"tags": {},
 		"embedded_art_kb": 0,
 		"forensics": None,
+		"analysis_status": "not_applicable",
 	}
 	if size_bytes == 0 or non_audio is not None:
 		return result
@@ -202,7 +204,10 @@ def inspect_audio_file(filepath: str | Path, *, include_spectrum: bool = True) -
 	fmt_for_forensics = (
 		"ALAC" if (detected == "M4A" and codec.startswith("alac")) else (detected or "")
 	)
+	if fmt_for_forensics in LOSSLESS_FORMATS:
+		result["analysis_status"] = "insufficient"
 	if fmt_for_forensics in LOSSLESS_FORMATS and sample_rate >= 44100 and duration >= 3.0:
+		result["analysis_status"] = "unavailable"
 		fres = analyze_audio_forensics(
 			path,
 			detected_format=fmt_for_forensics,
@@ -213,7 +218,10 @@ def inspect_audio_file(filepath: str | Path, *, include_spectrum: bool = True) -
 			include_spectrum=include_spectrum,
 		)
 		if fres is not None:
+			result["analysis_status"] = "evaluated" if fres.spectral_evaluated else "insufficient"
 			result["forensics"] = {
+				"spectral_evaluated": fres.spectral_evaluated,
+				"depth_evaluated": fres.depth_evaluated,
 				"is_lossy_transcode": fres.is_lossy_transcode,
 				"transcode_detail": fres.transcode_detail,
 				"is_upsampled_hires": fres.is_upsampled_hires,
@@ -440,7 +448,9 @@ class AuditService:
 				"preview_lines": [],
 			}
 			action = fix_by_path_code.get((r.path, r.code))
-			if action and action.get("type") == "convert_cue_utf8":
+			if r.status == "dry_run" and action and action.get("type") == "rename_ext":
+				item["target_name"] = Path(r.path).with_suffix(action["target_ext"]).name
+			if r.status == "dry_run" and action and action.get("type") == "convert_cue_utf8":
 				enc = str(action.get("encoding", ""))
 				try:
 					raw = Path(r.path).read_bytes()
@@ -448,6 +458,12 @@ class AuditService:
 				except (OSError, LookupError):
 					pass
 			out.append(item)
+		# Freeze the eligible set. A skipped destination may disappear after preview.
+		eligible = frozenset((r.path, r.code) for r in dry_results if r.status == "dry_run")
+		with self._lock:
+			if job.fixes_applied or (job.previewed is not None and eligible != job.previewed):
+				raise RuntimeError("Fix plan changed. Re-scan before previewing again.")
+			job.previewed = eligible
 		return out
 
 	def apply_job_fixes(self, job_id: str) -> list[dict[str, Any]]:
@@ -459,8 +475,13 @@ class AuditService:
 				raise RuntimeError(f"Cannot apply fixes for a {job.status} scan job.")
 			if job.fixes_applied:
 				raise RuntimeError("Fixes were already applied for this scan job. Re-scan first.")
+			if job.previewed is None:
+				raise RuntimeError("Preview this scan before applying fixes.")
 			job.fixes_applied = True
-			report = job.report
+			report = replace(
+				job.report,
+				findings=[f for f in job.report.findings if (f.path, f.code) in job.previewed],
+			)
 
 		with self._fix_lock:
 			results = apply_fixes(report, dry_run=False)

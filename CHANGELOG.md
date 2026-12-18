@@ -5,6 +5,14 @@ All notable changes to `sonicaudit` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-18
+
+- Recheck source identity before renaming and CUE contents before conversion. Skip stale fixes.
+- Bind Web fixes to a completed scan and its preview. Clients must load the preview before applying.
+- Show inconclusive spectrum and bit-depth results explicitly. Separate FLAC timeouts and unavailable checks from corruption.
+- Limit pending audio tasks and stop discovery, CUE checks and dispatch on cancellation.
+- Simplify local scanning, fold advanced controls, and improve mobile results and Chinese guidance.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

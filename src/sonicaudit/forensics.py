@@ -27,6 +27,8 @@ _MAX_FRAMES_PER_TRACK = 18
 class ForensicResult:
 	"""Summary of forensic checks on a single lossless audio track."""
 
+	spectral_evaluated: bool = False
+	depth_evaluated: bool = False
 	is_lossy_transcode: bool = False
 	transcode_detail: str = ""
 	is_upsampled_hires: bool = False
@@ -247,7 +249,7 @@ def _count_clipping_runs(samples: Sequence[int], channels: int) -> int:
 	return runs
 
 
-def _check_fake_24bit(slices: Sequence[Sequence[int]]) -> tuple[bool, str]:
+def _check_fake_24bit(slices: Sequence[Sequence[int]]) -> tuple[bool, str] | None:
 	"""Detect 16-bit PCM zero-padded inside a 24-bit container (MSB-aligned s32)."""
 	non_zero = 0
 	low8_nonzero = 0
@@ -258,7 +260,7 @@ def _check_fake_24bit(slices: Sequence[Sequence[int]]) -> tuple[bool, str]:
 				if (v >> 8) & 0xFF:
 					low8_nonzero += 1
 	if non_zero < _MIN_NONZERO_FOR_24BIT:
-		return False, ""
+		return None
 	ratio = low8_nonzero / non_zero
 	if ratio < 0.001:
 		pct = (1.0 - ratio) * 100.0
@@ -340,7 +342,10 @@ def analyze_audio_forensics(
 	result = ForensicResult()
 
 	if bits_per_sample == 24:
-		result.is_fake_24bit, result.fake_24bit_detail = _check_fake_24bit(slices)
+		depth = _check_fake_24bit(slices)
+		if depth is not None:
+			result.depth_evaluated = True
+			result.is_fake_24bit, result.fake_24bit_detail = depth
 
 	result.clipped_runs = sum(_count_clipping_runs(s, ch) for s in slices)
 
@@ -381,6 +386,7 @@ def analyze_audio_forensics(
 	if mid_db < -48.0:
 		return result
 
+	result.spectral_evaluated = True
 	# 1. Upsampled Hi-Res detection (W402) for >= 88.2 kHz tracks
 	ultrasonic_db = -140.0
 	if sr >= 88200:
@@ -421,12 +427,12 @@ def analyze_audio_forensics(
 def verify_flac_integrity(filepath: str | Path) -> tuple[str, str] | None:
 	"""Verify FLAC stream decode integrity and embedded STREAMINFO MD5 checksum.
 
-	Returns (finding_code, message) if an issue/notice is found, or None if valid/unavailable.
+	Returns (finding_code, message) if an issue/notice is found, or None if valid.
 	"""
 	info = read_flac_streaminfo(filepath)
 	if info is None:
-		return None
-	_sr, _ch, bps, _total, md5_bytes = info
+		return ("I005", "Cannot read FLAC STREAMINFO.")
+	rate, _channels, bps, samples, md5_bytes = info
 	expected_hex = md5_bytes.hex()
 
 	if md5_bytes == b"\x00" * 16:
@@ -436,30 +442,14 @@ def verify_flac_integrity(filepath: str | Path) -> tuple[str, str] | None:
 		)
 
 	flac_bin = shutil.which("flac")
-	if flac_bin:
-		try:
-			proc = subprocess.run(
-				[flac_bin, "-t", "--silent", "--", str(filepath)],
-				capture_output=True,
-				encoding="utf-8",
-				errors="replace",
-				timeout=60,
-				check=False,
-			)
-		except (OSError, subprocess.TimeoutExpired) as exc:
-			return ("E003", f"FLAC integrity verification timed out or failed: {exc}")
-		if proc.returncode != 0:
-			err = (proc.stderr or proc.stdout or "decode/MD5 failure").strip().splitlines()
-			summary = err[-1] if err else "decode/MD5 failure"
-			return ("E003", f"FLAC integrity check failed (flac -t): {summary}")
-		return None
-
 	ffmpeg = shutil.which("ffmpeg")
-	if not ffmpeg:
-		return None
+	if not (flac_bin or ffmpeg):
+		return ("I005", "FLAC verification unavailable. Install flac or ffmpeg.")
 
 	pcm_codec = {8: "pcm_s8", 16: "pcm_s16le", 24: "pcm_s24le", 32: "pcm_s32le"}.get(bps)
-	if pcm_codec:
+	if flac_bin:
+		cmd = [flac_bin, "-t", "--silent", "--", str(filepath)]
+	elif pcm_codec:
 		cmd = [
 			ffmpeg,
 			"-nostdin",
@@ -495,29 +485,44 @@ def verify_flac_integrity(filepath: str | Path) -> tuple[str, str] | None:
 			capture_output=True,
 			encoding="utf-8",
 			errors="replace",
-			timeout=60,
+			# Budget one second per ten seconds of audio, bounded for bad headers.
+			timeout=max(60, min(1800, samples / rate / 10)),
 			check=False,
 		)
-	except (OSError, subprocess.TimeoutExpired) as exc:
-		return ("E003", f"FLAC integrity verification timed out or failed: {exc}")
+	except subprocess.TimeoutExpired:
+		return ("I004", "FLAC verification timed out. Retry on faster storage.")
+	except OSError as exc:
+		return ("I005", f"Could not start FLAC verifier ({exc}).")
 
-	stderr_msg = proc.stderr.strip()
-	if proc.returncode != 0 or stderr_msg:
-		first_line = stderr_msg.splitlines()[0] if stderr_msg else f"ffmpeg exit {proc.returncode}"
-		return ("E003", f"FLAC stream decode error: {first_line}")
+	message = proc.stderr.strip() or (proc.stdout.strip() if flac_bin else "")
+	if proc.returncode != 0 or message:
+		detail = message.splitlines()[0] if message else f"exit {proc.returncode}"
+		lower = message.lower()
+		if "md5" in lower and ("mismatch" in lower or "did not match" in lower):
+			return ("E003", f"FLAC MD5 mismatch ({detail})")
+		if any(marker in lower for marker in (
+			"decoding error", "error while decoding", "error during decoding",
+			"flac__stream_decoder_error", "crc mismatch", "invalid frame",
+			"invalid residual", "lost sync", "invalid data found when processing input",
+		)):
+			return ("E003", f"FLAC stream decode error ({detail})")
+		return ("I005", f"FLAC verification incomplete ({detail})")
 
-	if pcm_codec:
-		actual_hex = ""
-		for line in proc.stdout.splitlines():
-			if line.startswith("MD5="):
-				actual_hex = line[4:].strip().lower()
-				break
-		if not actual_hex:
-			return ("E003", "FLAC MD5 verification produced no checksum output.")
-		if actual_hex != expected_hex:
-			return (
-				"E003",
-				f"FLAC MD5 mismatch (expected {expected_hex}, got {actual_hex}) — "
-				"audio data may be corrupted.",
-			)
+	if flac_bin:
+		return None
+	if not pcm_codec:
+		return ("I005", f"Decoded FLAC but cannot verify {bps}-bit MD5 with ffmpeg.")
+	actual_hex = ""
+	for line in proc.stdout.splitlines():
+		if line.startswith("MD5="):
+			actual_hex = line[4:].strip().lower()
+			break
+	if len(actual_hex) != 32 or any(c not in "0123456789abcdef" for c in actual_hex):
+		return ("I005", "FLAC MD5 verification produced no valid checksum.")
+	if actual_hex != expected_hex:
+		return (
+			"E003",
+			f"FLAC MD5 mismatch (expected {expected_hex}, got {actual_hex}) — "
+			"audio data may be corrupted.",
+		)
 	return None

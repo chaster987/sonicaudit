@@ -4,19 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="sa-token" content="__SONICAUDIT_TOKEN__">
-  <title>SonicAudit — Hi-Fi Lossless Library Forensic Studio</title>
+  <title>SonicAudit · 音乐库体检</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="brand-dot" aria-hidden="true"></span>
-        <span class="brand-name">SONICAUDIT</span>
-        <span id="version-badge" class="chip mono">v0.3.0</span>
-        <span id="ffmpeg-badge" class="chip mono muted">FFmpeg …</span>
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M4 13v6m6-11v16M16 3v26m6-20v14m6-10v6" />
+        </svg>
+        <span class="brand-name">SonicAudit</span>
+        <span id="version-badge" class="chip mono">v0.3.1</span>
+
       </div>
-      <nav class="tabs" role="tablist">
+      <nav class="tabs" aria-label="SonicAudit">
         <button class="tab active" data-tab="audit" data-i18n="tab_audit">曲库体检</button>
         <button class="tab" data-tab="inspect" data-i18n="tab_inspect">单曲频谱透视</button>
       </nav>
@@ -27,7 +29,28 @@
   <main class="container">
     <!-- TAB 1: LIBRARY AUDIT -->
     <section id="tab-audit" class="tab-panel active">
+      <div id="audit-welcome" class="hero">
+        <svg class="grain" aria-hidden="true" width="100%" height="100%">
+          <defs>
+            <filter id="leather" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+              <feTurbulence type="fractalNoise" baseFrequency="0.24 0.36" numOctaves="3" stitchTiles="stitch"/>
+              <feDiffuseLighting surfaceScale="3.2" diffuseConstant="1.1">
+                <feDistantLight azimuth="230" elevation="46"/>
+              </feDiffuseLighting>
+            </filter>
+            <pattern id="hide-grain" width="156" height="156" patternUnits="userSpaceOnUse">
+              <rect width="156" height="156" filter="url(#leather)"/>
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#hide-grain)"/>
+        </svg>
+        <div class="record" aria-hidden="true"><span></span></div>
+        <div class="eyebrow mono" aria-hidden="true">HI-FI AUDIO ANALYSIS</div>
+        <h1 data-i18n="welcome_title">给音乐库做一次体检</h1>
+        <p data-i18n="welcome_desc"></p>
+      </div>
       <div class="panel control-panel">
+        <label class="field-label" for="dir-input" data-i18n="folder">音乐文件夹</label>
         <div class="input-row">
           <input id="dir-input" class="input mono" type="text" placeholder="E:\Music  或  /path/to/Music">
           <button id="btn-pick-folder" class="btn btn-secondary" data-i18n="btn_browse">浏览目录</button>
@@ -35,15 +58,21 @@
           <button id="btn-cancel-scan" class="btn btn-danger hidden" data-i18n="btn_cancel">取消扫描</button>
         </div>
 
-        <div class="options-row">
-          <label class="toggle-chip highlight">
+        <div class="checks">
+          <label class="check">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l3-8 5 16 3-8h5"/></svg>
             <input id="opt-spectral" type="checkbox">
-            <span data-i18n="opt_spectral">频谱法医（假无损 / 假 Hi-Res / 假 24-bit）</span>
+            <span><strong data-i18n="opt_spectral"></strong><small data-i18n="spectral_desc"></small></span>
           </label>
-          <label class="toggle-chip">
+          <label class="check">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5z M8.5 11.5l2.5 2.5 5-5"/></svg>
             <input id="opt-md5" type="checkbox">
-            <span data-i18n="opt_md5">FLAC MD5 校验</span>
+            <span><strong data-i18n="opt_md5"></strong><small data-i18n="md5_desc"></small></span>
           </label>
+        </div>
+        <details>
+          <summary data-i18n="advanced"></summary>
+          <div class="options-row">
           <label class="toggle-chip">
             <input id="opt-rg" type="checkbox" checked>
             <span data-i18n="opt_rg">ReplayGain</span>
@@ -65,9 +94,11 @@
               <option value="8">8</option>
             </select>
           </label>
-        </div>
+          <span id="ffmpeg-badge" class="chip mono muted">FFmpeg …</span>
+          </div>
+        </details>
 
-        <div id="scan-progress" class="progress-box hidden">
+        <div id="scan-progress" role="status" class="progress-box hidden">
           <div class="progress-meta">
             <span id="progress-label" class="mono">Scanning…</span>
             <span id="progress-elapsed" class="mono muted">0.0s</span>
@@ -76,11 +107,12 @@
             <div id="progress-bar" class="progress-fill" style="width: 0%"></div>
           </div>
         </div>
-        <div id="scan-error" class="alert alert-error hidden"></div>
+        <div id="scan-error" role="alert" class="alert alert-error hidden"></div>
       </div>
 
       <!-- RESULTS DASHBOARD -->
       <div id="audit-results" class="hidden">
+        <p id="result-note" role="status"></p>
         <div class="dashboard-grid">
           <div class="panel score-card">
             <div class="gauge-wrap">
@@ -121,8 +153,8 @@
               <p class="muted small" data-i18n="fix_sub">仅执行高置信度的错后缀重命名（W001）与旧编码 CUE 转 UTF-8（W302）。</p>
             </div>
             <div class="drawer-actions">
-              <button id="btn-apply-fixes" class="btn btn-amber" data-i18n="btn_apply_fixes">确认执行安全修复</button>
-              <button id="btn-close-fix" class="btn btn-ghost btn-sm">✕</button>
+              <button id="btn-apply-fixes" disabled class="btn btn-amber" data-i18n="btn_apply_fixes">确认执行安全修复</button>
+              <button id="btn-close-fix" aria-label="关闭 / Close" class="btn btn-ghost btn-sm">✕</button>
             </div>
           </div>
           <div id="fix-list" class="fix-list"></div>
@@ -162,24 +194,18 @@
         </div>
       </div>
 
-      <!-- EMPTY WELCOME -->
-      <div id="audit-welcome" class="panel welcome">
-        <div class="welcome-title" data-i18n="welcome_title">选择你的本地音乐目录，开始 Hi-Fi 法医级体检</div>
-        <p class="muted" data-i18n="welcome_desc">
-          自动识别假无损、假 Hi-Res 升频、假 24-bit 零填充、QQ/网易云加密伪装容器、错后缀音轨与乱码 CUE——纯本地运行，绝不上传任何音频文件。
-        </p>
-      </div>
     </section>
 
     <!-- TAB 2: SINGLE-FILE FORENSIC SPECTRUM INSPECTOR -->
     <section id="tab-inspect" class="tab-panel">
       <div class="panel control-panel">
+        <label class="field-label" for="file-input" data-i18n="track"></label>
         <div class="input-row">
           <input id="file-input" class="input mono" type="text" placeholder="E:\Music\track.flac">
           <button id="btn-pick-file" class="btn btn-secondary" data-i18n="btn_pick_file">选择音频</button>
           <button id="btn-inspect-file" class="btn btn-primary" data-i18n="btn_inspect">深度透视</button>
         </div>
-        <div id="inspect-error" class="alert alert-error hidden"></div>
+        <div id="inspect-error" role="alert" class="alert alert-error hidden"></div>
       </div>
 
       <div id="inspect-loading" class="panel welcome hidden">

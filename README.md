@@ -52,6 +52,8 @@ pip install -e ".[dev]"
 
 ## Quick Start
 
+Run `sonicaudit ui` and select a folder. Scanning is read-only. Spectrum checks and full FLAC verification are optional. No detected padding does not establish the original bit depth. Preview fixes before applying them. If a source changes, scan again. Cancellation stops new work while already running decoders may still finish.
+
 ### 1. Audit a music library
 
 ```bash
@@ -111,6 +113,9 @@ Opens a local Hi-Fi Forensic Studio in your browser (`http://127.0.0.1:8765/`) f
 | `W403` | Warning | Fake 24-bit — zero-padded 16-bit PCM in 24-bit container (`--spectral`) | — |
 | `W404` | Warning | Heavy digital clipping detected in sampled slices (`--spectral`) | — |
 | `I003` | Info | FLAC `STREAMINFO` MD5 signature is unset (`--verify-md5`) | — |
+| `I004` | Info | FLAC verification timed out | — |
+| `I005` | Info | FLAC verification unavailable or incomplete | — |
+| `I006` | Info | Insufficient signal or decoder unavailable for spectral analysis | — |
 | `I101` | Info | Missing ReplayGain (`REPLAYGAIN_TRACK_GAIN` / `R128_TRACK_GAIN`) | — |
 | `I201` | Info | Missing cover art (neither embedded nor folder image) | — |
 
@@ -118,7 +123,7 @@ Opens a local Hi-Fi Forensic Studio in your browser (`http://127.0.0.1:8765/`) f
 
 ## Roadmap
 
-- **v0.3.0**: Safe embedded artwork downscaling (`--resize-art`), WAV malformed-ID3 repair, and duplicate album/track detection.
+- **Planned**: Safe embedded artwork downscaling (`--resize-art`), WAV malformed-ID3 repair, and duplicate album/track detection.
 - **PyPI**: Publish official `pip install sonicaudit` package via GitHub Actions Trusted Publishing.
 
 ---

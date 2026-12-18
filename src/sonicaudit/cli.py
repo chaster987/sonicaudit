@@ -57,7 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
 	scan.add_argument(
 		"--verify-md5",
 		action="store_true",
-		help="Verify FLAC stream decode integrity and STREAMINFO MD5 checksums (E003/I003)",
+		help="Verify FLAC stream decode integrity and STREAMINFO MD5 checksums (E003, I003-I005)",
 	)
 	scan.add_argument(
 		"--workers",
@@ -115,7 +115,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 		)
 	if options.verify_md5 and not (has_flac_cli() or has_ffmpeg()):
 		print(
-			"Note: neither flac nor ffmpeg found on PATH — --verify-md5 can only flag unset MD5.",
+			"Note: neither flac nor ffmpeg found on PATH — MD5 verification unavailable.",
 			file=sys.stderr,
 		)
 
