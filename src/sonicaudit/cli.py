@@ -10,7 +10,12 @@ from pathlib import Path
 from sonicaudit import __version__
 from sonicaudit.checks import AuditOptions, Severity, audit_directory
 from sonicaudit.fixer import apply_fixes
-from sonicaudit.magic import detect_audio_format, format_matches_extension
+from sonicaudit.forensics import has_ffmpeg, has_flac_cli
+from sonicaudit.magic import (
+	detect_audio_format,
+	detect_non_audio_or_drm,
+	format_matches_extension,
+)
 from sonicaudit.report import render_terminal, write_html_report, write_json_report
 
 
@@ -42,6 +47,26 @@ def build_parser() -> argparse.ArgumentParser:
 	scan.add_argument("--no-artwork", action="store_true", help="Skip cover artwork checks")
 	scan.add_argument("--no-cue", action="store_true", help="Skip CUE sheet checks")
 	scan.add_argument(
+		"--spectral",
+		action="store_true",
+		help=(
+			"Run lossless forensic checks: fake lossless (W401), upsampled Hi-Res (W402), "
+			"fake 24-bit zero-padding (W403), and heavy clipping (W404)"
+		),
+	)
+	scan.add_argument(
+		"--verify-md5",
+		action="store_true",
+		help="Verify FLAC stream decode integrity and STREAMINFO MD5 checksums (E003/I003)",
+	)
+	scan.add_argument(
+		"--workers",
+		type=int,
+		default=0,
+		help="Parallel worker threads for scanning (default: auto, up to 8)",
+	)
+	scan.add_argument("--no-progress", action="store_true", help="Disable live stderr progress")
+	scan.add_argument(
 		"--fix",
 		action="store_true",
 		help="Apply safe autofixes (extension renames and CUE UTF-8 conversions)",
@@ -70,8 +95,37 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 		check_replaygain=not args.no_replaygain,
 		check_artwork=not args.no_artwork,
 		check_cue=not args.no_cue,
+		spectral=bool(args.spectral),
+		verify_md5=bool(args.verify_md5),
+		workers=max(0, args.workers),
 	)
-	report = audit_directory(target, options)
+	if options.spectral and not has_ffmpeg():
+		print(
+			"Note: ffmpeg not found on PATH — --spectral will inspect uncompressed WAV natively, "
+			"but compressed lossless formats (FLAC/APE/WV/ALAC) require ffmpeg.",
+			file=sys.stderr,
+		)
+	if options.verify_md5 and not (has_flac_cli() or has_ffmpeg()):
+		print(
+			"Note: neither flac nor ffmpeg found on PATH — --verify-md5 can only flag unset MD5.",
+			file=sys.stderr,
+		)
+
+	show_progress = (not args.no_progress) and sys.stderr.isatty()
+	progress_cb = None
+	if show_progress:
+		def _on_progress(done: int, total: int) -> None:
+			if total <= 0:
+				return
+			if done == total or done % 10 == 0 or done == 1:
+				pct = (done * 100) // total
+				print(f"\rScanning {done}/{total} ({pct}%)...", end="", file=sys.stderr, flush=True)
+
+		progress_cb = _on_progress
+
+	report = audit_directory(target, options, progress_callback=progress_cb)
+	if show_progress and report.audio_files_scanned > 0:
+		print("\r" + " " * 40 + "\r", end="", file=sys.stderr, flush=True)
 
 	fix_results = None
 	if args.fix or args.dry_run:
@@ -102,7 +156,12 @@ def _cmd_identify(args: argparse.Namespace) -> int:
 		ext = path.suffix.lstrip(".").upper() or "(none)"
 		detected = detect_audio_format(path)
 		if detected is None:
-			print(f"{path}: extension={ext} detected=UNKNOWN")
+			non_audio = detect_non_audio_or_drm(path)
+			if non_audio is not None:
+				kind, desc = non_audio
+				print(f"{path}: extension={ext} detected={kind} ({desc})")
+			else:
+				print(f"{path}: extension={ext} detected=UNKNOWN")
 			exit_code = max(exit_code, 1)
 		elif format_matches_extension(detected, path.suffix):
 			print(f"{path}: extension={ext} detected={detected} (OK)")

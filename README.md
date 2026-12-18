@@ -4,25 +4,27 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**Fast, lightweight health-check and safe repair CLI for lossless & Hi-Fi music libraries.**
+**Fast, forensic health-check and safe repair CLI for lossless & Hi-Fi music libraries.**
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-Built for audiophiles, music hoarders, and self-hosted library users (Tauon, Navidrome, Jellyfin, Roon, foobar2000, MusicBee, DAPs) who want to audit gigabytes of local music without installing FFmpeg or heavy native dependencies.
+Built for audiophiles, music hoarders, and self-hosted library users (Tauon, Navidrome, Jellyfin, Roon, foobar2000, MusicBee, DAPs) who want **batch forensic auditing** across mixed Hi-Fi collections (`FLAC`, `WAV`, `DSF`, `DFF`, `ALAC`, `APE`, `WV`, `CUE`) with a single lightweight dependency (`mutagen`).
 
 ---
 
 ## Why sonicaudit?
 
-Large local music collections quietly accumulate issues that break players, split albums, or slow down portable DAPs:
+Unlike tag editors (`beets`, `Picard`) or single-file GUI spectrogram viewers (`Spek`, closed-source `LAC`), `sonicaudit` audits entire libraries in parallel and surfaces hidden problems that break players or waste storage:
 
-- **Mismatched file extensions** (`W001`) — e.g. an MP3 or AAC renamed `.flac`, or a FLAC renamed `.mp3`, detected purely from file headers (14 audio formats).
-- **Empty, truncated, or corrupt audio files** (`E001`, `E002`, `W002`).
-- **Broken or mojibake CUE sheets** (`E301`, `W302`) — missing referenced audio files (with case/name hints) and legacy `GBK` / `Shift-JIS` / `CP1252` encodings that display garbled CJK/Japanese track names.
-- **Metadata & album splits** (`W101`, `W102`, `I101`) — missing `title`/`artist`/`album`, inconsistent `AlbumArtist` values splitting one album folder into multiple albums, and missing ReplayGain tags.
-- **Cover art hygiene** (`W201`, `I201`) — oversized embedded artwork (`> 2 MB` by default, which stalls DAPs and mobile clients) and albums missing both embedded and folder artwork.
-- **Safe opt-in fixes** (`--fix --dry-run` / `--fix`) — rename mismatched extensions and convert legacy CUE sheets to UTF-8 without ever overwriting existing files.
-- **Offline interactive HTML + JSON + terminal reports** — zero external CDN dependencies.
+- **Lossless Forensics (`--spectral`)** — batch-detects **fake lossless / lossy transcodes** (`W401`, ~16 kHz / ~20 kHz brickwall cutoffs), **upsampled Hi-Res** (`W402`, 96/192 kHz files empty above CD Nyquist), **fake 24-bit** (`W403`, zero-padded 16-bit in 24-bit containers), and **heavy digital clipping** (`W404`) using a zero-dependency pure-Python FFT engine (native on WAV; uses `ffmpeg` if installed for FLAC/ALAC/APE/WV).
+- **FLAC Bit-Integrity Verification (`--verify-md5`)** — verifies FLAC streams against their embedded `STREAMINFO` MD5 (`E003`) and flags unset MD5 headers (`I003`).
+- **Disguised DRM & Non-Audio Containers (`E004`)** — spots encrypted streaming containers renamed to `.flac`/`.mp3` (`QQ Music QMC/mflac`, `NetEase NCM`, `Kugou KGM/VPR`, `Kuwo KWM`) as well as disguised `ZIP`/`RAR`/`7Z`/`HTML` downloads.
+- **Malformed WAV Metadata Tolerance (`W003`)** — distinguishes valid PCM WAV streams carrying non-standard `id3 ` chunks from truly corrupt files (`E002`).
+- **Mismatched file extensions** (`W001`) — detected purely from file headers across 14 audio formats.
+- **Broken or mojibake CUE sheets** (`E301`, `W302`) — detects missing audio references and disambiguates legacy `GB18030` / `Shift-JIS` / `CP1252` CUE encodings with confidence gating.
+- **Metadata, album splits & cover art hygiene** (`W101`, `W102`, `W201`, `I101`, `I201`).
+- **Safe opt-in fixes** (`--fix --dry-run` / `--fix`) — atomic extension renames and CUE UTF-8 conversions that never overwrite existing files or symlinks.
+- **Offline interactive HTML dashboard** — 0–100 Health Score, severity & code filter pills, live search, zero external CDN calls.
 
 ---
 
@@ -56,10 +58,10 @@ pip install -e ".[dev]"
 sonicaudit scan /path/to/Music
 ```
 
-### 2. Generate an interactive offline HTML report & JSON export
+### 2. Deep forensic audit (fake lossless, fake Hi-Res, fake 24-bit, FLAC MD5) & HTML dashboard
 
 ```bash
-sonicaudit scan /path/to/Music --html report.html --json report.json
+sonicaudit scan /path/to/Music --spectral --verify-md5 --html report.html --json report.json
 ```
 
 ### 3. Preview and apply safe fixes (extension rename + CUE UTF-8 conversion)
@@ -86,13 +88,21 @@ sonicaudit identify track01.flac mystery.mp3
 | :--- | :---: | :--- | :---: |
 | `E001` | Error | Empty (0-byte) audio file | — |
 | `E002` | Error | Corrupt, truncated, or unreadable audio stream | — |
+| `E003` | Error | FLAC stream decode error or `STREAMINFO` MD5 mismatch (`--verify-md5`) | — |
+| `E004` | Error | Disguised streaming DRM (`QMC`/`NCM`/`KGM`/`KWM`) or non-audio archive/HTML | — |
 | `E301` | Error | CUE sheet references a missing audio file | — |
 | `W001` | Warning | File extension does not match detected audio header | Yes (`--fix`) |
 | `W002` | Warning | Invalid or zero audio duration | — |
+| `W003` | Warning | Valid WAV PCM stream with malformed embedded metadata chunk | — |
 | `W101` | Warning | Missing essential metadata (`title`, `artist`, or `album`) | — |
 | `W102` | Warning | Inconsistent `AlbumArtist` across tracks in the same folder | — |
 | `W201` | Warning | Oversized embedded cover art (`> --max-art-kb`, default 2048 KB) | — |
-| `W302` | Warning | Non-UTF-8 CUE sheet encoding (`GBK` / `Shift-JIS` / `CP1252`) | Yes (`--fix`) |
+| `W302` | Warning | Non-UTF-8 CUE sheet encoding (`GB18030` / `Shift-JIS` / `CP1252`) | Yes (`--fix`) |
+| `W401` | Warning | Suspected lossy-to-lossless transcode / fake lossless (`--spectral`) | — |
+| `W402` | Warning | Suspected upsampled Hi-Res — empty above CD Nyquist (`--spectral`) | — |
+| `W403` | Warning | Fake 24-bit — zero-padded 16-bit PCM in 24-bit container (`--spectral`) | — |
+| `W404` | Warning | Heavy digital clipping detected in sampled slices (`--spectral`) | — |
+| `I003` | Info | FLAC `STREAMINFO` MD5 signature is unset (`--verify-md5`) | — |
 | `I101` | Info | Missing ReplayGain (`REPLAYGAIN_TRACK_GAIN` / `R128_TRACK_GAIN`) | — |
 | `I201` | Info | Missing cover art (neither embedded nor folder image) | — |
 
@@ -100,8 +110,8 @@ sonicaudit identify track01.flac mystery.mp3
 
 ## Roadmap
 
-- **v0.2.0**: Optional spectral cutoff analysis to flag suspected lossy-to-lossless transcodes ("fake FLAC" / upsampled MP3s) and FLAC MD5 stream integrity verification.
-- **v0.3.0**: Safe embedded artwork downscaling (`--resize-art`) and duplicate acoustic/tag album detection.
+- **v0.3.0**: Safe embedded artwork downscaling (`--resize-art`), WAV malformed-ID3 repair, and duplicate album/track detection.
+- **PyPI**: Publish official `pip install sonicaudit` package via GitHub Actions Trusted Publishing.
 
 ---
 

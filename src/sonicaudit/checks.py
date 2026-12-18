@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import re
 from collections import defaultdict
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -16,11 +18,14 @@ from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
+from sonicaudit.forensics import analyze_audio_forensics, verify_flac_integrity
 from sonicaudit.magic import (
 	AUDIO_EXTENSIONS,
 	detect_audio_format,
+	detect_non_audio_or_drm,
 	format_matches_extension,
 	open_mutagen_file,
+	parse_wav_pcm_info,
 	preferred_extension,
 )
 
@@ -73,6 +78,9 @@ class AuditOptions:
 	check_replaygain: bool = True
 	check_artwork: bool = True
 	check_cue: bool = True
+	spectral: bool = False
+	verify_md5: bool = False
+	workers: int = 0
 
 
 @dataclass
@@ -367,7 +375,296 @@ def _audit_cue_file(cue_path: Path, dir_entries: list[str]) -> list[Finding]:
 	return findings
 
 
-def audit_directory(root: str | Path, options: AuditOptions | None = None) -> AuditReport:
+def _append_forensic_findings(
+	findings: list[Finding],
+	filepath: Path,
+	*,
+	detected_format: str,
+	sample_rate: int,
+	channels: int,
+	bits_per_sample: int,
+	duration: float,
+) -> None:
+	"""Run optional spectral/bit-depth/clipping forensics and append any findings."""
+	res = analyze_audio_forensics(
+		filepath,
+		detected_format=detected_format,
+		sample_rate=sample_rate,
+		channels=channels,
+		bits_per_sample=bits_per_sample,
+		duration=duration,
+	)
+	if res is None:
+		return
+	if res.is_lossy_transcode:
+		findings.append(
+			Finding(
+				code="W401",
+				severity=Severity.WARNING,
+				path=str(filepath),
+				message=res.transcode_detail,
+				fix_hint="Verify original source — file appears transcoded from a lossy format.",
+			)
+		)
+	if res.is_upsampled_hires:
+		findings.append(
+			Finding(
+				code="W402",
+				severity=Severity.WARNING,
+				path=str(filepath),
+				message=res.upsample_detail,
+				fix_hint=(
+					"High sample rate carries no musical content above CD Nyquist (22.05 kHz)."
+				),
+			)
+		)
+	if res.is_fake_24bit:
+		findings.append(
+			Finding(
+				code="W403",
+				severity=Severity.WARNING,
+				path=str(filepath),
+				message=res.fake_24bit_detail,
+				fix_hint="Re-encoding as 16-bit FLAC saves ~30-40% storage with zero quality loss.",
+			)
+		)
+	if res.clipped_runs >= 20:
+		findings.append(
+			Finding(
+				code="W404",
+				severity=Severity.WARNING,
+				path=str(filepath),
+				message=(
+					f"Heavy digital clipping detected ({res.clipped_runs} clipped runs of "
+					f">=3 full-scale samples in sampled slices)."
+				),
+				fix_hint="Check ReplayGain headroom or seek a better dynamic-range master.",
+			)
+		)
+
+
+def _audit_audio_file(
+	filepath: Path,
+	dirpath: Path,
+	has_folder_art: bool,
+	opts: AuditOptions,
+	max_art_bytes: int,
+) -> tuple[list[Finding], tuple[Path, str, str] | None]:
+	"""Audit a single audio file; returns (findings, optional (dirpath, album_key, artist))."""
+	findings: list[Finding] = []
+	ext = filepath.suffix.lstrip(".").lower()
+
+	try:
+		size = filepath.stat().st_size
+	except OSError as exc:
+		findings.append(
+			Finding(
+				code="E002",
+				severity=Severity.ERROR,
+				path=str(filepath),
+				message=f"Cannot read/stat audio file (possible disk or filesystem error): {exc}",
+			)
+		)
+		return findings, None
+
+	if size == 0:
+		findings.append(
+			Finding(
+				code="E001",
+				severity=Severity.ERROR,
+				path=str(filepath),
+				message="Empty (0-byte) audio file.",
+			)
+		)
+		return findings, None
+
+	detected = detect_audio_format(filepath)
+	if detected is None:
+		non_audio = detect_non_audio_or_drm(filepath)
+		if non_audio is not None:
+			kind, desc = non_audio
+			findings.append(
+				Finding(
+					code="E004",
+					severity=Severity.ERROR,
+					path=str(filepath),
+					message=f"Not a standard audio stream ({kind}): {desc}.",
+					fix_hint=(
+						"Rename or extract if archive, or obtain an unencrypted lossless copy "
+						"for standard Hi-Fi playback."
+					),
+				)
+			)
+			return findings, None
+
+	if detected and not format_matches_extension(detected, ext):
+		target_ext = preferred_extension(detected)
+		findings.append(
+			Finding(
+				code="W001",
+				severity=Severity.WARNING,
+				path=str(filepath),
+				message=f"Extension is '.{ext}' but file header is {detected}.",
+				fix_hint=f"Run with --fix to rename to '*{target_ext}'.",
+				fix_action={"type": "rename_ext", "target_ext": target_ext},
+			)
+		)
+
+	try:
+		audio = open_mutagen_file(filepath, detected)
+	except Exception as exc:
+		if detected == "WAV":
+			wav_info = parse_wav_pcm_info(filepath)
+			if wav_info is not None:
+				findings.append(
+					Finding(
+						code="W003",
+						severity=Severity.WARNING,
+						path=str(filepath),
+						message=(
+							f"Valid WAV PCM stream ({wav_info.bits_per_sample}-bit / "
+							f"{wav_info.sample_rate / 1000:.1f} kHz / {wav_info.channels}ch, "
+							f"{wav_info.duration:.1f}s), but embedded metadata chunk is "
+							f"malformed ({type(exc).__name__}: {exc})."
+						),
+						fix_hint=(
+							"Re-muxing or stripping the malformed ID3 chunk restores metadata."
+						),
+					)
+				)
+				if opts.spectral:
+					_append_forensic_findings(
+						findings,
+						filepath,
+						detected_format="WAV",
+						sample_rate=wav_info.sample_rate,
+						channels=wav_info.channels,
+						bits_per_sample=wav_info.bits_per_sample,
+						duration=wav_info.duration,
+					)
+				return findings, None
+		findings.append(
+			Finding(
+				code="E002",
+				severity=Severity.ERROR,
+				path=str(filepath),
+				message=f"Corrupt or unreadable audio stream ({type(exc).__name__}: {exc})",
+			)
+		)
+		return findings, None
+
+	if audio is None:
+		findings.append(
+			Finding(
+				code="E002",
+				severity=Severity.ERROR,
+				path=str(filepath),
+				message="Unrecognized or truncated audio file (Mutagen returned None).",
+			)
+		)
+		return findings, None
+
+	info = getattr(audio, "info", None)
+	length = float(getattr(info, "length", 0.0) or 0.0)
+	if length <= 0.0:
+		findings.append(
+			Finding(
+				code="W002",
+				severity=Severity.WARNING,
+				path=str(filepath),
+				message="Audio duration is 0 seconds (possibly truncated).",
+			)
+		)
+
+	tags = _extract_tags(audio)
+	missing = [k for k in ("title", "artist", "album") if not tags[k]]
+	if missing:
+		findings.append(
+			Finding(
+				code="W101",
+				severity=Severity.WARNING,
+				path=str(filepath),
+				message=f"Missing essential tag(s): {', '.join(missing)}.",
+			)
+		)
+
+	album_entry: tuple[Path, str, str] | None = None
+	effective_aa = tags["album_artist"] or tags["artist"]
+	album_key = tags["album"].strip().lower()
+	if album_key:
+		album_entry = (dirpath, album_key, effective_aa)
+
+	if opts.check_replaygain and not tags["has_rg"]:
+		findings.append(
+			Finding(
+				code="I101",
+				severity=Severity.INFO,
+				path=str(filepath),
+				message="Missing ReplayGain tags.",
+			)
+		)
+
+	if opts.check_artwork:
+		art_sizes = _embedded_art_sizes(audio)
+		oversized = [sz for sz in art_sizes if sz > max_art_bytes]
+		if oversized:
+			kb = (max(oversized) + 1023) // 1024
+			findings.append(
+				Finding(
+					code="W201",
+					severity=Severity.WARNING,
+					path=str(filepath),
+					message=f"Oversized embedded cover art ({kb} KB > {opts.max_art_kb} KB).",
+				)
+			)
+		elif not art_sizes and not has_folder_art:
+			findings.append(
+				Finding(
+					code="I201",
+					severity=Severity.INFO,
+					path=str(filepath),
+					message="No embedded cover art and no folder cover image found.",
+				)
+			)
+
+	if opts.verify_md5 and detected == "FLAC":
+		md5_res = verify_flac_integrity(filepath)
+		if md5_res is not None:
+			code, msg = md5_res
+			findings.append(
+				Finding(
+					code=code,
+					severity=Severity.ERROR if code == "E003" else Severity.INFO,
+					path=str(filepath),
+					message=msg,
+				)
+			)
+
+	if opts.spectral and detected:
+		codec = str(getattr(info, "codec", "") or "").lower()
+		fmt_for_forensics = "ALAC" if (detected == "M4A" and codec.startswith("alac")) else detected
+		sr = int(getattr(info, "sample_rate", 0) or 0)
+		ch = int(getattr(info, "channels", 0) or 0)
+		bps = int(getattr(info, "bits_per_sample", 0) or 0)
+		_append_forensic_findings(
+			findings,
+			filepath,
+			detected_format=fmt_for_forensics,
+			sample_rate=sr,
+			channels=ch,
+			bits_per_sample=bps,
+			duration=length,
+		)
+
+	return findings, album_entry
+
+
+def audit_directory(
+	root: str | Path,
+	options: AuditOptions | None = None,
+	*,
+	progress_callback: Callable[[int, int], None] | None = None,
+) -> AuditReport:
 	"""Recursively audit a music library directory and return a structured AuditReport."""
 	opts = options or AuditOptions()
 	root_path = Path(root).resolve()
@@ -377,6 +674,9 @@ def audit_directory(root: str | Path, options: AuditOptions | None = None) -> Au
 	album_artists_by_album: dict[tuple[Path, str], set[str]] = defaultdict(set)
 	track_count_by_album: dict[tuple[Path, str], int] = defaultdict(int)
 	max_art_bytes = opts.max_art_kb * 1024
+
+	audio_tasks: list[tuple[Path, Path, bool]] = []
+	cue_tasks: list[tuple[Path, list[str]]] = []
 
 	for dirpath_str, dirnames, filenames in os.walk(root_path):
 		dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
@@ -391,143 +691,79 @@ def audit_directory(root: str | Path, options: AuditOptions | None = None) -> Au
 			ext = filepath.suffix.lstrip(".").lower()
 
 			if ext == "cue" and opts.check_cue:
-				report.cue_files_scanned += 1
-				all_findings.extend(_audit_cue_file(filepath, filenames))
+				cue_tasks.append((filepath, filenames))
 				continue
 
-			if ext not in AUDIO_EXTENSIONS:
-				continue
+			if ext in AUDIO_EXTENSIONS:
+				audio_tasks.append((filepath, dirpath, has_folder_art))
 
-			report.audio_files_scanned += 1
+	report.cue_files_scanned = len(cue_tasks)
+	report.audio_files_scanned = len(audio_tasks)
 
+	for cue_path, dir_filenames in cue_tasks:
+		all_findings.extend(_audit_cue_file(cue_path, dir_filenames))
+
+	total_audio = len(audio_tasks)
+	effective_workers = opts.workers if opts.workers > 0 else min(8, os.cpu_count() or 4)
+	done = 0
+
+	def _record(
+		file_findings: list[Finding], album_entry: tuple[Path, str, str] | None
+	) -> None:
+		nonlocal done
+		all_findings.extend(file_findings)
+		if album_entry is not None:
+			adir, akey, aa = album_entry
+			track_count_by_album[(adir, akey)] += 1
+			if aa:
+				album_artists_by_album[(adir, akey)].add(aa)
+		done += 1
+		if progress_callback is not None:
+			progress_callback(done, total_audio)
+
+	def _unexpected_error_finding(filepath: Path, exc: Exception) -> list[Finding]:
+		return [
+			Finding(
+				code="E002",
+				severity=Severity.ERROR,
+				path=str(filepath),
+				message=f"Unexpected error while auditing file ({type(exc).__name__}: {exc})",
+			)
+		]
+
+	if effective_workers <= 1 or total_audio <= 1:
+		for filepath, dirpath, has_folder_art in audio_tasks:
 			try:
-				size = filepath.stat().st_size
-			except OSError as exc:
-				all_findings.append(
-					Finding(
-						code="E002",
-						severity=Severity.ERROR,
-						path=str(filepath),
-						message=f"Cannot stat audio file: {exc}",
-					)
+				file_findings, album_entry = _audit_audio_file(
+					filepath, dirpath, has_folder_art, opts, max_art_bytes
 				)
-				continue
-
-			if size == 0:
-				all_findings.append(
-					Finding(
-						code="E001",
-						severity=Severity.ERROR,
-						path=str(filepath),
-						message="Empty (0-byte) audio file.",
-					)
-				)
-				continue
-
-			detected = detect_audio_format(filepath)
-			if detected and not format_matches_extension(detected, ext):
-				target_ext = preferred_extension(detected)
-				all_findings.append(
-					Finding(
-						code="W001",
-						severity=Severity.WARNING,
-						path=str(filepath),
-						message=(
-							f"Extension is '.{ext}' but file header is {detected}."
-						),
-						fix_hint=f"Run with --fix to rename to '*{target_ext}'.",
-						fix_action={"type": "rename_ext", "target_ext": target_ext},
-					)
-				)
-
-			try:
-				audio = open_mutagen_file(filepath, detected)
 			except Exception as exc:
-				all_findings.append(
-					Finding(
-						code="E002",
-						severity=Severity.ERROR,
-						path=str(filepath),
-						message=f"Corrupt or unreadable audio stream ({type(exc).__name__}: {exc})",
-					)
-				)
-				continue
-
-			if audio is None:
-				all_findings.append(
-					Finding(
-						code="E002",
-						severity=Severity.ERROR,
-						path=str(filepath),
-						message="Unrecognized or truncated audio file (Mutagen returned None).",
-					)
-				)
-				continue
-
-			length = float(getattr(getattr(audio, "info", None), "length", 0.0) or 0.0)
-			if length <= 0.0:
-				all_findings.append(
-					Finding(
-						code="W002",
-						severity=Severity.WARNING,
-						path=str(filepath),
-						message="Audio duration is 0 seconds (possibly truncated).",
-					)
-				)
-
-			tags = _extract_tags(audio)
-			missing = [k for k in ("title", "artist", "album") if not tags[k]]
-			if missing:
-				all_findings.append(
-					Finding(
-						code="W101",
-						severity=Severity.WARNING,
-						path=str(filepath),
-						message=f"Missing essential tag(s): {', '.join(missing)}.",
-					)
-				)
-
-			effective_aa = tags["album_artist"] or tags["artist"]
-			album_key = tags["album"].strip().lower()
-			if album_key:
-				track_count_by_album[(dirpath, album_key)] += 1
-				if effective_aa:
-					album_artists_by_album[(dirpath, album_key)].add(effective_aa)
-
-			if opts.check_replaygain and not tags["has_rg"]:
-				all_findings.append(
-					Finding(
-						code="I101",
-						severity=Severity.INFO,
-						path=str(filepath),
-						message="Missing ReplayGain tags.",
-					)
-				)
-
-			if opts.check_artwork:
-				art_sizes = _embedded_art_sizes(audio)
-				oversized = [sz for sz in art_sizes if sz > max_art_bytes]
-				if oversized:
-					kb = (max(oversized) + 1023) // 1024
-					all_findings.append(
-						Finding(
-							code="W201",
-							severity=Severity.WARNING,
-							path=str(filepath),
-							message=(
-								f"Oversized embedded cover art ({kb} KB > {opts.max_art_kb} KB)."
-							),
-						)
-					)
-				elif not art_sizes and not has_folder_art:
-					all_findings.append(
-						Finding(
-							code="I201",
-							severity=Severity.INFO,
-							path=str(filepath),
-							message="No embedded cover art and no folder cover image found.",
-						)
-					)
+				file_findings, album_entry = _unexpected_error_finding(filepath, exc), None
+			_record(file_findings, album_entry)
+	else:
+		pool = ThreadPoolExecutor(max_workers=effective_workers)
+		aborted = False
+		try:
+			future_to_path = {
+				pool.submit(
+					_audit_audio_file, filepath, dirpath, has_folder_art, opts, max_art_bytes
+				): filepath
+				for filepath, dirpath, has_folder_art in audio_tasks
+			}
+			for fut in as_completed(future_to_path):
+				filepath = future_to_path[fut]
+				try:
+					file_findings, album_entry = fut.result()
+				except Exception as exc:
+					file_findings, album_entry = _unexpected_error_finding(filepath, exc), None
+				_record(file_findings, album_entry)
+		except BaseException:
+			aborted = True
+			pool.shutdown(wait=False, cancel_futures=True)
+			raise
+		finally:
+			if not aborted:
+				pool.shutdown(wait=True)
 
 	# Album-folder consistency checks (W102), scoped per (folder, album) to avoid singles folders
 	for (dirpath, _album_key), artists in sorted(album_artists_by_album.items()):

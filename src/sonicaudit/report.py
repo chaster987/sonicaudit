@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import html
 import json
+from collections import Counter
 from pathlib import Path
 
 from sonicaudit.checks import AuditReport, Severity
@@ -98,7 +99,9 @@ def write_html_report(report: AuditReport, out_path: str | Path) -> Path:
 	root = Path(report.root)
 
 	rows_html: list[str] = []
+	code_counts: Counter[str] = Counter()
 	for f in report.findings:
+		code_counts[f.code] += 1
 		try:
 			rel = str(Path(f.path).relative_to(root))
 		except ValueError:
@@ -110,13 +113,25 @@ def write_html_report(report: AuditReport, out_path: str | Path) -> Path:
 		hint_esc = html.escape(f.fix_hint)
 		hint_block = f'<div class="hint">{hint_esc}</div>' if hint_esc else ""
 		rows_html.append(
-			f'<tr data-sev="{sev}">'
+			f'<tr data-sev="{sev}" data-code="{code}">'
 			f'<td><span class="badge {sev}">{sev.upper()}</span></td>'
 			f'<td class="code">{code}</td>'
 			f'<td class="path">{rel_esc}</td>'
 			f'<td>{msg_esc}{hint_block}</td>'
 			f"</tr>"
 		)
+
+	total_items = max(1, report.audio_files_scanned + report.cue_files_scanned)
+	err_ratio = report.error_count / total_items
+	warn_ratio = report.warning_count / total_items
+	health_score = max(0, min(100, round(100 - (err_ratio * 120 + warn_ratio * 40))))
+	score_color = "var(--ok)" if health_score >= 85 else ("var(--warn)" if health_score >= 60 else "var(--err)")
+
+	code_pills_html = "".join(
+		f'<button class="pill code-pill" data-code="{html.escape(c)}">{html.escape(c)} ({cnt})</button>'
+		for c, cnt in code_counts.most_common(12)
+	)
+	code_bar = f'<div class="toolbar codebar"><span class="sub">Codes:</span> <button class="pill code-pill active" data-code="all">All Codes</button>{code_pills_html}</div>' if code_pills_html else ""
 
 	tbody = (
 		"\n".join(rows_html)
@@ -169,6 +184,7 @@ th {{ font-size: 12px; color: var(--muted); text-transform: uppercase; }}
   <h1>sonicaudit Library Report</h1>
   <div class="sub">{html.escape(report.root)}</div>
   <div class="cards">
+    <div class="card"><div class="n" style="color:{score_color}">{health_score}</div><div class="l">Health Score</div></div>
     <div class="card"><div class="n">{report.audio_files_scanned}</div><div class="l">Audio Files</div></div>
     <div class="card"><div class="n">{report.cue_files_scanned}</div><div class="l">CUE Sheets</div></div>
     <div class="card"><div class="n" style="color:var(--err)">{report.error_count}</div><div class="l">Errors</div></div>
@@ -176,12 +192,13 @@ th {{ font-size: 12px; color: var(--muted); text-transform: uppercase; }}
     <div class="card"><div class="n" style="color:var(--info)">{report.info_count}</div><div class="l">Info</div></div>
   </div>
   <div class="toolbar">
-    <button class="pill active" data-filter="all">All ({len(report.findings)})</button>
-    <button class="pill" data-filter="error">Errors ({report.error_count})</button>
-    <button class="pill" data-filter="warning">Warnings ({report.warning_count})</button>
-    <button class="pill" data-filter="info">Info ({report.info_count})</button>
+    <button class="pill sev-pill active" data-filter="all">All ({len(report.findings)})</button>
+    <button class="pill sev-pill" data-filter="error">Errors ({report.error_count})</button>
+    <button class="pill sev-pill" data-filter="warning">Warnings ({report.warning_count})</button>
+    <button class="pill sev-pill" data-filter="info">Info ({report.info_count})</button>
     <input id="q" type="search" placeholder="Filter by path, code, or message...">
   </div>
+  {code_bar}
   <table>
     <thead><tr><th>Severity</th><th>Code</th><th>Path</th><th>Message</th></tr></thead>
     <tbody id="rows">
@@ -191,21 +208,35 @@ th {{ font-size: 12px; color: var(--muted); text-transform: uppercase; }}
 </div>
 <script>
 let sev = "all";
+let codeFilter = "all";
 const rows = Array.from(document.querySelectorAll("#rows tr[data-sev]"));
 const input = document.getElementById("q");
 function apply() {{
   const q = input.value.trim().toLowerCase();
   for (const r of rows) {{
     const okSev = sev === "all" || r.dataset.sev === sev;
+    const okCode = codeFilter === "all" || r.dataset.code === codeFilter;
     const okQ = !q || r.textContent.toLowerCase().includes(q);
-    r.style.display = (okSev && okQ) ? "" : "none";
+    r.style.display = (okSev && okCode && okQ) ? "" : "none";
   }}
 }}
-for (const btn of document.querySelectorAll("button.pill")) {{
+for (const btn of document.querySelectorAll("button.sev-pill")) {{
   btn.addEventListener("click", () => {{
-    document.querySelectorAll("button.pill").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll("button.sev-pill").forEach(b => b.classList.remove("active"));
     btn.classList.add("active");
     sev = btn.dataset.filter;
+    apply();
+  }});
+}}
+for (const btn of document.querySelectorAll("button.code-pill")) {{
+  btn.addEventListener("click", () => {{
+    document.querySelectorAll("button.code-pill").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    codeFilter = btn.dataset.code;
+    if (codeFilter !== "all" && sev !== "all") {{
+      sev = "all";
+      document.querySelectorAll("button.sev-pill").forEach(b => b.classList.toggle("active", b.dataset.filter === "all"));
+    }}
     apply();
   }});
 }}

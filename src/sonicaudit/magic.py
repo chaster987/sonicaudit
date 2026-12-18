@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import struct
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
@@ -152,6 +154,24 @@ _MUTAGEN_OPENERS: dict[str, Callable[[str | Path], mutagen.FileType]] = {
 
 _MPG_PADDING_MAX = 65536
 _MPG_ID3_SCAN_MAX = 4096
+
+_KGM_MAGIC = b"\x7c\xd5\x32\xeb\x86\x02\x7f\x4b\xa8\xaf\xa6\x8e\x0f\xff\x99\x14"
+_VPR_MAGIC = b"\x05\x28\xbc\x96\xe9\xe4\x5a\x43\x91\xaa\xbd\xd0\x7a\xf5\x36\x31"
+_WAV_GUID_PCM = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
+_WAV_GUID_FLOAT = b"\x03\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
+
+
+@dataclass(frozen=True)
+class WavPcmInfo:
+	"""Minimal PCM stream metadata parsed directly from RIFF/WAVE chunks."""
+
+	audio_format: int
+	channels: int
+	sample_rate: int
+	bits_per_sample: int
+	data_offset: int
+	data_size: int
+	duration: float
 
 
 def format_matches_extension(detected: str, ext: str) -> bool:
@@ -381,3 +401,187 @@ def open_mutagen_file(
 	if opener is not None:
 		return opener(filepath)
 	return mutagen.File(filepath)
+
+
+def detect_non_audio_or_drm(filepath: str | Path) -> tuple[str, str] | None:
+	"""Detect known non-audio files or streaming DRM containers disguised as audio."""
+	try:
+		with Path(filepath).open("rb") as f:
+			f.seek(0, io.SEEK_END)
+			file_size = f.tell()
+			if file_size < 4:
+				return None
+			f.seek(0)
+			head = f.read(64)
+			tail_len = min(file_size, 64)
+			f.seek(file_size - tail_len)
+			tail = f.read(tail_len)
+	except OSError:
+		return None
+
+	if head[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
+		return ("ZIP", "ZIP archive disguised with an audio extension")
+	if head[:6] == b"Rar!\x1a\x07":
+		return ("RAR", "RAR archive disguised with an audio extension")
+	if head[:6] == b"7z\xbc\xaf\x27\x1c":
+		return ("7Z", "7-Zip archive disguised with an audio extension")
+
+	head_stripped = head.removeprefix(b"\xef\xbb\xbf").lstrip()
+	head_low = head_stripped[:16].lower()
+	if head_low.startswith((b"<!doctype", b"<html", b"<?xml")):
+		return ("HTML", "HTML/XML document saved with an audio extension (likely failed download)")
+
+	if head[:8] == b"CTENFDAM":
+		return ("DRM_NCM", "NetEase Cloud Music encrypted container (NCM)")
+	if len(head) >= 16 and head[:16] in (_KGM_MAGIC, _VPR_MAGIC):
+		return ("DRM_KGM", "Kugou Music encrypted container (KGM/VPR)")
+	if head[:15] == b"yeelion-kuwo-tm" or head[:16] == b"yeelion-kuwo\x00\x00\x00\x00":
+		return ("DRM_KWM", "Kuwo Music encrypted container (KWM)")
+
+	# QQ Music QMCv2 / mflac / mgg containers append an STag / QTag / musicex footer
+	if len(tail) >= 8 and tail[-4:] in (b"STag", b"QTag"):
+		meta_len = int.from_bytes(tail[-8:-4], "big")
+		if 0 < meta_len <= min(file_size - 8, 65536):
+			return ("DRM_QMC", "QQ Music encrypted container (QMC/mflac/mgg)")
+	if tail.endswith((b"musicex", b"musicex\x00")):
+		return ("DRM_QMC", "QQ Music encrypted container (QMC/mflac/mgg)")
+
+	return None
+
+
+def parse_wav_pcm_info(filepath: str | Path) -> WavPcmInfo | None:
+	"""Parse RIFF/WAVE fmt and data chunks directly, tolerating malformed metadata chunks."""
+	try:
+		with Path(filepath).open("rb") as f:
+			f.seek(0, io.SEEK_END)
+			file_size = f.tell()
+			if file_size < 44:
+				return None
+			f.seek(0)
+			riff = f.read(12)
+			if len(riff) < 12 or riff[:4] != b"RIFF" or riff[8:12] != b"WAVE":
+				return None
+
+			audio_format = 0
+			channels = 0
+			sample_rate = 0
+			byte_rate = 0
+			bits_per_sample = 0
+			data_offset = -1
+			data_size = 0
+
+			pos = 12
+			for _ in range(128):
+				if pos + 8 > file_size:
+					break
+				f.seek(pos)
+				hdr = f.read(8)
+				if len(hdr) < 8:
+					break
+				chunk_id = hdr[:4]
+				chunk_size = struct.unpack("<I", hdr[4:8])[0]
+				payload_start = pos + 8
+
+				if chunk_id == b"fmt " and chunk_size >= 16 and payload_start + 16 <= file_size:
+					read_len = min(chunk_size, 40, file_size - payload_start)
+					fmt_bytes = f.read(read_len)
+					if len(fmt_bytes) >= 16:
+						(
+							audio_format,
+							channels,
+							sample_rate,
+							byte_rate,
+							_block_align,
+							bits_per_sample,
+						) = struct.unpack("<HHIIHH", fmt_bytes[:16])
+						if audio_format == 0xFFFE:
+							if len(fmt_bytes) >= 40:
+								sub_guid = fmt_bytes[24:40]
+								if sub_guid == _WAV_GUID_PCM:
+									audio_format = 1
+								elif sub_guid == _WAV_GUID_FLOAT:
+									audio_format = 3
+								else:
+									audio_format = 0
+							else:
+								audio_format = 0
+				elif chunk_id == b"data":
+					data_offset = payload_start
+					data_size = min(chunk_size, max(0, file_size - payload_start))
+
+				if audio_format and data_offset >= 0:
+					break
+
+				advance = chunk_size + (chunk_size & 1)
+				next_pos = payload_start + advance
+				if next_pos <= pos:
+					break
+				pos = next_pos
+
+			if (
+				audio_format not in (1, 3)
+				or channels <= 0
+				or sample_rate <= 0
+				or bits_per_sample <= 0
+				or data_offset < 0
+				or data_size <= 0
+			):
+				return None
+
+			pcm_byte_rate = sample_rate * channels * (bits_per_sample // 8)
+			effective_byte_rate = pcm_byte_rate if pcm_byte_rate > 0 else byte_rate
+			if effective_byte_rate <= 0:
+				return None
+			duration = data_size / effective_byte_rate
+			return WavPcmInfo(
+				audio_format=audio_format,
+				channels=channels,
+				sample_rate=sample_rate,
+				bits_per_sample=bits_per_sample,
+				data_offset=data_offset,
+				data_size=data_size,
+				duration=duration,
+			)
+	except OSError:
+		return None
+
+
+def read_flac_streaminfo(filepath: str | Path) -> tuple[int, int, int, int, bytes] | None:
+	"""Read FLAC STREAMINFO: (sample_rate, channels, bits_per_sample, total_samples, md5)."""
+	try:
+		with Path(filepath).open("rb") as f:
+			f.seek(0, io.SEEK_END)
+			file_size = f.tell()
+			f.seek(0)
+			head = f.read(4)
+			start = 0
+			if head[:3] == b"ID3":
+				offset = _skip_id3v2(f, file_size)
+				if offset is None or offset + 42 > file_size:
+					return None
+				start = offset
+				f.seek(start)
+				head = f.read(4)
+			if head != b"fLaC" or start + 42 > file_size:
+				return None
+			block_hdr = f.read(4)
+			if len(block_hdr) < 4:
+				return None
+			block_type = block_hdr[0] & 0x7F
+			block_len = int.from_bytes(block_hdr[1:4], "big")
+			if block_type != 0 or block_len < 34:
+				return None
+			info = f.read(34)
+			if len(info) < 34:
+				return None
+			packed = int.from_bytes(info[10:18], "big")
+			sample_rate = (packed >> 44) & 0xFFFFF
+			channels = ((packed >> 41) & 0x7) + 1
+			bits_per_sample = ((packed >> 36) & 0x1F) + 1
+			total_samples = packed & 0xFFFFFFFFF
+			md5 = info[18:34]
+			if sample_rate <= 0:
+				return None
+			return (sample_rate, channels, bits_per_sample, total_samples, md5)
+	except OSError:
+		return None
