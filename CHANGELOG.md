@@ -5,6 +5,12 @@ All notable changes to `sonicaudit` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-17
+
+### Fixed
+- Fixed an `AttributeError` crash when extracting tags or embedded artwork from FLAC, Ogg, Opus, and ASF/WMA files whose `mutagen` tag containers (`VCommentDict` / `ASFTags`) yield `(key, value)` tuples when iterated directly instead of using `.keys()`.
+- Updated GitHub Actions CI to `actions/checkout@v7` and `actions/setup-python@v7` and streamlined the cross-OS test matrix for faster, reliable runs.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

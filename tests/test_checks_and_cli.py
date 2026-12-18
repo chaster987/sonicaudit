@@ -6,6 +6,7 @@ import json
 import struct
 from pathlib import Path
 
+from mutagen.flac import FLAC, Picture
 from mutagen.id3 import APIC, TALB, TIT2, TPE1, TPE2, TXXX
 from mutagen.wave import WAVE
 
@@ -235,3 +236,62 @@ def test_reports_and_cli_end_to_end(tmp_path: Path) -> None:
 	write_tagged_wav(tmp_path / "good.wav", title="Good", artist="A", album="B")
 	assert main(["identify", str(tmp_path / "good.wav")]) == 0  # OK
 	assert main(["scan", str(tmp_path / "nonexistent")]) == 2
+
+
+def write_tagged_flac(
+	path: Path,
+	*,
+	title: str = "FlacTrack",
+	artist: str = "FlacArtist",
+	album: str = "FlacAlbum",
+	album_artist: str = "FlacArtist",
+	replaygain: bool = True,
+	art_bytes: bytes | None = None,
+) -> Path:
+	"""Create a minimal valid FLAC container (STREAMINFO + Vorbis tags) without FFmpeg."""
+	# STREAMINFO: 34 bytes (min/max blocksize=4096, framesize=0, 44100Hz/2ch/16bit/44100 samples)
+	# Pack 8-byte bitfield: 20b sample_rate | 3b (ch-1) | 5b (bps-1) | 36b total_samples
+	packed_info = (44100 << 44) | ((2 - 1) << 41) | ((16 - 1) << 36) | 44100
+	streaminfo = struct.pack(">HH", 4096, 4096) + b"\x00" * 6 + packed_info.to_bytes(8, "big")
+	streaminfo += b"\x00" * 16  # MD5
+	assert len(streaminfo) == 34
+	# Header: last-metadata-block flag (0x80) | type 0 (STREAMINFO), 24-bit length 34
+	path.write_bytes(b"fLaC" + bytes([0x80, 0x00, 0x00, 34]) + streaminfo)
+
+	flac = FLAC(path)
+	if title:
+		flac["title"] = [title]
+	if artist:
+		flac["artist"] = [artist]
+	if album:
+		flac["album"] = [album]
+	if album_artist:
+		flac["albumartist"] = [album_artist]
+	if replaygain:
+		flac["replaygain_track_gain"] = ["-7.20 dB"]
+	if art_bytes is not None:
+		pic = Picture()
+		pic.type = 3
+		pic.mime = "image/jpeg"
+		pic.data = art_bytes
+		flac.add_picture(pic)
+	flac.save()
+	return path
+
+
+def test_vorbis_flac_tags_and_pictures_do_not_crash(tmp_path: Path) -> None:
+	"""Regression test: VCommentDict iterates (k, v) tuples unless .keys() is used."""
+	album = tmp_path / "FlacAlbum"
+	album.mkdir()
+	write_tagged_flac(
+		album / "01.flac",
+		title="Hello",
+		artist="Tester",
+		album="RealFLAC",
+		album_artist="Tester",
+		replaygain=True,
+		art_bytes=b"\xff\xd8\xff" + b"\x00" * 2048,
+	)
+	report = audit_directory(tmp_path)
+	assert report.audio_files_scanned == 1
+	assert report.findings == []

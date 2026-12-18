@@ -126,6 +126,11 @@ def _first_text(value: Any) -> str:
 	return str(value).strip()
 
 
+def _tag_keys(tags: Any) -> list[Any]:
+	"""Return tag keys safely (mutagen VCommentDict/ASFTags inherit list of tuples)."""
+	return list(tags.keys())
+
+
 def _extract_tags(audio: mutagen.FileType) -> dict[str, str]:
 	"""Extract normalized title, artist, album, album_artist, and replaygain presence."""
 	tags = getattr(audio, "tags", None)
@@ -152,7 +157,7 @@ def _extract_tags(audio: mutagen.FileType) -> dict[str, str]:
 		result["artist"] = _first_text(tags.get("\xa9ART"))
 		result["album"] = _first_text(tags.get("\xa9alb"))
 		result["album_artist"] = _first_text(tags.get("aART"))
-		for key in tags:
+		for key in _tag_keys(tags):
 			low = str(key).lower()
 			if "replaygain_track_gain" in low or "replaygain_album_gain" in low:
 				result["has_rg"] = "1"
@@ -164,7 +169,7 @@ def _extract_tags(audio: mutagen.FileType) -> dict[str, str]:
 		result["artist"] = _first_text(tags.get("Author"))
 		result["album"] = _first_text(tags.get("WM/AlbumTitle"))
 		result["album_artist"] = _first_text(tags.get("WM/AlbumArtist"))
-		for key in tags:
+		for key in _tag_keys(tags):
 			if "replaygain" in str(key).lower():
 				result["has_rg"] = "1"
 				break
@@ -172,7 +177,7 @@ def _extract_tags(audio: mutagen.FileType) -> dict[str, str]:
 
 	# Vorbis comments (FLAC, Ogg, Opus) and APEv2 (WV, APE, TTA)
 	lower_map: dict[str, Any] = {}
-	for key in tags:
+	for key in _tag_keys(tags):
 		lower_map[str(key).lower()] = tags[key]
 	result["title"] = _first_text(lower_map.get("title"))
 	result["artist"] = _first_text(lower_map.get("artist"))
@@ -207,7 +212,7 @@ def _embedded_art_sizes(audio: mutagen.FileType) -> list[int]:
 				sizes.append(len(raw))
 	else:
 		# Vorbis metadata_block_picture (base64) or APE Cover Art
-		for key in tags:
+		for key in _tag_keys(tags):
 			low = str(key).lower()
 			if low == "metadata_block_picture":
 				vals = tags[key]
